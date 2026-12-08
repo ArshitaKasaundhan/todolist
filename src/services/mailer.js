@@ -4,7 +4,7 @@ import "dotenv/config";
 const transporter = nodemailer.createTransport({
   // we make host so that we know that email is send with smtp server
   host: process.env.SMTP_HOST,
-  port: Number(process.env.SMTP_PORT) || 587,
+  port: 587,
   secure: false,
   auth: {
     user: process.env.SMTP_USER,

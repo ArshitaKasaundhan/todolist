@@ -9,5 +9,5 @@ export const CATAGORIES = [
   "event",
   "other",
 ];
-export const payement_mode = ["cash", "upi", "card"];
-export const directions = ["borrowed", "lent"];
+export const PAYMENT_MODE = ["cash", "upi", "card"];
+export const DIRECTIONS = ["borrowed", "lent"];

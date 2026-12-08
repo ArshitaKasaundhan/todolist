@@ -1,6 +1,6 @@
-import { CATAGORIES, payement_mode, directions } from "../config/constants";
-import pool from "../config/db";
-import { requireAuth } from "../../middleware/auth";
+import { CATAGORIES, PAYMENT_MODE, DIRECTIONS } from "../config/constants";
+import pool from "../config/db.js";
+import { requireAuth } from "../../middleware/auth.js";
 import { Router } from "express";
 
 const router = Router();
@@ -186,3 +186,63 @@ function mountCrud(
     }
   });
 }
+
+router.get("/express", async (req, res) => {
+  try {
+    const conditions = ["user_id=$1"];
+    const values = [req.user_id];
+    for (const [field, list] of [
+      ["category", CATAGORIES],
+      ["payement_mode", PAYMENT_MODE],
+    ]) {
+      const v = req.query[field];
+      if (v === undefined) continue;
+      if (!list.includes(v)) {
+        return res.status(400).json({ message: "please fill the field" });
+      }
+      values.push(v);
+      conditions.push(`${field}=$${values.length}`);
+    }
+    for (const [params, op] of [
+      ["params", ">="],
+      ["op", "<="],
+    ]) {
+      const v = req.query[params];
+      if (v === undefined) continue;
+      if (!isRealDate(v)) {
+        res.status(400).json[{ error: "field must be filled" }];
+      }
+      values.push(v);
+      conditions.push(`${filed}=$${values.length}`);
+    }
+    const limit = Math.min(Number(req.query.limit) || 50, 100);
+    const offset = Math.min(Number(req.query.offset) || 0, 0);
+    values.push(limit, offset);
+    const result = await pool.query(
+      `SELECT * FROM expenses
+      WHERE ${conditions.join("AND")}
+      ORDER BY spent_on DESC ,id DESC
+      LIMIT $${values.length - 1} OFFSET $${values.length}
+      `,
+      values,
+    );
+    res.json(result.rows);
+  } catch (error) {
+    handleErrror(res, error);
+  }
+});
+router.get("/expenses/summary", async (req, res) => {
+  try {
+    const month = req.query.month ?? todayIST().slice(0, 7);
+    if (!/d{4}-(0[1-9]1[0-2])$/.test(month)) {
+      return res
+        .status(400)
+        .json({ error: "Date must be in the format of 2026-11" });
+    }
+    const range =
+      "user_id=$1 AND spent_on>=$2::date AND spent_on<($2+INTERVAL '1 month')";
+    const params = [req.user_id, `{month}-01`];
+  } catch (error) {
+    handleErrror(res, error);
+  }
+});

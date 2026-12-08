@@ -1,7 +1,7 @@
 import jwt from "jsonwebtoken";
 import crypto from "node:crypto";
-import { redis } from "./config/redis.js";
-import connectRedis from "./config/redis.js";
+import { redis } from "../config/redis.js";
+import connectRedis from "../config/redis.js";
 if (!process.env.JWT_SECRET) {
   throw new Error("JWT_SECRET missing");
 }

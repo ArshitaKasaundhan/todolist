@@ -1,11 +1,15 @@
 import bcrypt from "bcrypt";
 import crypto from "node:crypto";
-import pool from "../src/config/db.js";
-import connectRedis from "../src/config/redis.js";
-import { redis } from "../src/config/redis.js";
+import pool from "../config/db.js";
+import connectRedis from "../config/redis.js";
+import { redis } from "../config/redis.js";
 import { Router } from "express";
-import { sendOtpEmail, sendVerificationEmail } from "../services/mailer.js";
-import { setAuthCookie, requireAuth } from "./auth.js";
+import {
+  sendOtpEmail,
+  sendVerificationEmail,
+  sendResetEmail,
+} from "../services/mailer.js";
+import { setAuthCookie, requireAuth } from "../middleware/auth.js";
 const VERIFY_TTL = 86400;
 const router = Router();
 const saltRounds = 10;
@@ -27,7 +31,7 @@ async function sendVerification(userId, email) {
   console.log("token saved");
   const base = process.env.APP_URL || "http://localhost:3000";
   console.log("verifiaction link");
-  const link = `${base}/auth/verify_email?token=${token}`;
+  const link = `${base}/auth/verify-email?token=${token}`;
   console.log("Verification link:", link);
   await sendVerificationEmail(email, link);
 }
@@ -269,7 +273,7 @@ router.get("/verify-email", async (req, res) => {
         .json({ error: "Link expired or already used. Request a new one." });
     }
     const result = await pool.query(
-      "UPDATE users SET email-verified=TRUE WHERE id=$1 RETURNING id",
+      "UPDATE users SET email_verified=TRUE WHERE id=$1 RETURNING id",
       [userId],
     );
     if (result.rowCount === 0) {
@@ -321,6 +325,7 @@ router.get("/me", requireAuth, async (req, res) => {
     const result = await pool.query(
       "SELECT id, username, email FROM users WHERE id = $1",
       [req.userId],
+      verified,
     );
     if (result.rowCount === 0) {
       return res.status(401).json({ error: "User not found" });

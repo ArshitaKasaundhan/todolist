@@ -2,9 +2,10 @@
 import pg from "pg";
 import "dotenv/config";
 // take Pool class from pg packets
-import { CATAGORIES, payement_mode, directions } from "./constants";
+import { CATAGORIES, PAYMENT_MODE, DIRECTIONS } from "./constants.js";
 const { Pool } = pg;
-const sqlList = (list) => list.map((item) => `${item}`).join(", ");
+const sqlList = (list) =>
+  list.map((item) => `'${String(item).replaceAll("'", "''")}'`).join(", ");
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
 });
@@ -32,33 +33,33 @@ export async function initDb() {
   await pool.query(
     `CREATE TABLE IF NOT EXISTS expenses(
      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-     user_id INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
      name TEXT NOT NULL,
-     category TEXT NOT NULL CHECK(category IN(${sqlList(CATAGORIES)}) ),
+     category TEXT NOT NULL CHECK(category IN(${sqlList(CATAGORIES)})),
      amount NUMERIC(12,2) NOT NULL CHECK(amount>0),
-     payement_mode TEXT NOT NULL CHECK(payement_mode IN(${sqlList(payement_mode)})),
+     payement_mode TEXT NOT NULL CHECK(payement_mode IN(${sqlList(PAYMENT_MODE)})),
      note TEXT,
      CREATED_AT TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`,
   );
-  await pool.query(`
-CREATE TABLE IF NOT EXISTS loans(
+  await pool.query(
+    `CREATE TABLE IF NOT EXISTS loans(
 id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-user_id INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 name TEXT NOT NULL,
 friend_name TEXT NOT NULL,
-directions TEXT NOT NULL CHECK(category IN(${sqlList(directions)})),
+directions TEXT NOT NULL CHECK(directions IN(${sqlList(DIRECTIONS)})),
 amount NUMERIC(12,2) NOT NULL CHECK(amount>0),
 amount_paid NUMERIC(12,2) NOT NULL ,
 loan_date DATE NOT NULL,
-not text,
-created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-)
-`);
+note TEXT,
+created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`,
+  );
   await pool.query(`
   CREATE TABLE IF NOT EXISTS upcoming_expenses(
-  id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  user_id INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+  ID INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   category TEXT NOT NULL CHECK(category IN(${sqlList(CATAGORIES)})),
   amount NUMERIC(12,2) NOT NULL  CHECK(amount>0),
@@ -67,4 +68,17 @@ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`);
 }
+await pool.query(`
+    CREATE TABLE IF NOT EXISTS subscriptions (
+      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      razorpay_subscription_id TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL DEFAULT 'created',
+      current_period_end TIMESTAMPTZ,
+      cancel_at_period_end BOOLEAN NOT NULL DEFAULT FALSE,
+      paid_count INTEGER NOT NULL DEFAULT 0,
+      last_synced_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
 export default pool;
