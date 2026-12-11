@@ -76,7 +76,7 @@ export async function sendVerificationEmail(to, link) {
     devlog: `[DEV] veriification link for ${to} :{link}`,
   });
 }
-
+const minutes = 5;
 export async function sendResetEmail(to, otp) {
   return deliver({
     to,

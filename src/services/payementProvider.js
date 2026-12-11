@@ -1,7 +1,7 @@
 import { error } from "console";
 import crypto from "crypto";
 import "dotenv/config";
-import Razorpay from "razorpay";
+import Razorpay from "../config/razorpay.js";
 const MODE = process.env.PAYMENTMODE === "razorpay" ? "razorpay" : "mock";
 if (process.env.NODE_ENV === "production" && MODE !== "razorpay") {
   throw new Error("PAYMENT_MODE must be razorpay in production");
@@ -19,7 +19,7 @@ if (MODE === "razorpay") {
     key_secret: RAZORPAY_KEY_SECRET,
   });
 }
-const signature =
+const secret =
   MODE === "razorpay"
     ? process.env.RAZORPAY_KEY_ID
     : process.env.RAZORPAY_KEY_SECRET;
@@ -96,4 +96,21 @@ export async function cancelSubscription(
     id: subscriptionId,
     status: "cancelled",
   };
+}
+export function verifyWebhookSignature(rawBody, signature) {
+  if (!webhookSecret) {
+    return false;
+  }
+  if (typeof signature !== "string" || !/^[0-9a-f]{64}$/i.test(signature)) {
+    return false;
+  }
+  const expected = crypto
+    .createHmac("sha256", webhookSecret)
+    .update(rawBody)
+    .digest();
+  const received = Buffer.from(signature, hex);
+  return (
+    received.length === expected.length &&
+    crypto.timingSafeEqual(received, expected)
+  );
 }

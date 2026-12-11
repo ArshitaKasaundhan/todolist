@@ -1,10 +1,10 @@
 import razorpay from "../config/razorpay.js";
-import { PAYMENTMODE, PLAN } from "../config/constants.js";
+import { PAYMENTMODE, PLAN } from "../config/razorpay.js";
 
 import {
   cancelSubscription,
   verifySignature,
-  mockPay,
+  verifyWebhookSignature,
 } from "../services/payementProvider.js";
 import { subscriptionplan_user } from "../scripts/subscriptionPlan.js";
 
@@ -14,6 +14,8 @@ import {
   loadRow,
   startSubscription,
   activateAfterPayment,
+  processWebhook,
+  reconcileSubscriptions,
 } from "../services/subscriptionManager.js";
 
 export async function getMe(req, res) {
@@ -29,7 +31,7 @@ export async function getMe(req, res) {
 export async function checkout(req, res) {
   const planId = process.env.RAZORPAY_PLAN_ID;
   try {
-    if (PAYMENTMODE == "razorpay " && !planId) {
+    if (PAYMENTMODE == "razorpay" && !planId) {
       return res.status(500).json({
         error: "RAZORPAY PLAN_id is not set",
       });
@@ -62,13 +64,13 @@ export async function verify(req, res) {
     const { razorpay_payment_id, razorpay_signature } = req.body || {};
     if (
       typeof razorpay_payment_id !== "string" ||
-      razorpay_payment_id !== "string"
+      razorpay_signature !== "string"
     ) {
       return res.status(400).json({
         error: "IDS are required",
       });
     }
-    const row = loadRow(req.userId);
+    const row = await loadRow(req.userId);
     if (!row) {
       return res.status(404).json({
         error: "SORRY please do the subcription first",
@@ -85,7 +87,7 @@ export async function verify(req, res) {
       });
     }
     await activateAfterPayment(req.userId);
-    return res.json(201)({
+    return res.json(201).json({
       message: "premium created successfully",
     });
   } catch (error) {
@@ -153,4 +155,37 @@ export async function devPay(req, res) {
       error: "Internal server error",
     });
   }
+}
+
+export async function razorpayWebhook(req,res) {
+    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
+  try{
+    if(!Buffer.isBuffer(req.body)) return res.status(415).end();
+  if(!webhookSecret){
+    console.error("[webhook] failed" ,error);
+    return res.status(500).end();
+  }
+  if(!verifyWebhookSignature(req.body,req.get("X-Razorpay-Signature"))){
+return res.status(400).json({error:"Invalid Signature"})
+  }
+  let event;
+  try{
+    event=JSON.parse(req.body.toString("utf8"))
+  }
+  catch{
+    return res.status(400).json({ error: "Invalid JSON" });
+  }
+  const eventId=req.get("razorpay-event-id")||
+  crypto.createHash("sha256")
+  .update(req.body)
+  .digest("hex");
+   const outcome = await processWebhook(eventId, event);
+    console.log(`[WEBHOOK] ${event.event} ${outcome}`);
+    res.status(200).json({ status: outcome });
+}
+  catch{
+ console.error("[WEBHOOK] failed:", error);
+  res.status(500).end();
+  }
+
 }

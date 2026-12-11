@@ -110,10 +110,13 @@ router.post("/forgot-password", async (req, res) => {
     }
     const otp = generateOtp();
     const hashOpt = await bcrypt.hash(otp, saltRounds);
-    await redis.set(`otp:{cleanEmail}`, hashOpt, { EX: 300 });
-    await redis.set(`reset_cooldown:{cleanEmail}`, "0", { EX: 300 });
+    await redis.set(`otp:${cleanEmail}`, hashOpt, { EX: 300 });
     await sendResetEmail(cleanEmail, otp);
+    return res.json({
+      message: "If email is valid, OTP is sent.",
+    });
   } catch (error) {
+    console.error("Forgot password error:", error);
     return res.status(500).json({
       error: "something wrong",
     });
@@ -180,6 +183,7 @@ router.post("/verify-otp", async (req, res) => {
         .status(400)
         .json({ error: "OTP expired or not found. Login again." });
     }
+    const isMatch = await bcrypt.compare(enteredOtp.trim(), savedOtp);
     const attempts = await redis.incr(attemptsKey(cleanEmail));
     if (attempts === 1) {
       await redis.expire(attemptsKey(cleanEmail), OTP_TTL);
@@ -192,8 +196,10 @@ router.post("/verify-otp", async (req, res) => {
         .json({ error: "Too many wrong attempts. Login again." });
     }
 
-    if (savedOtp !== otp.trim()) {
-      return res.status(401).json({ error: "Wrong OTP" });
+    if (!isMatch) {
+      return res.status(401).json({
+        error: "Wrong OTP",
+      });
     }
     await redis.del(otpKey(cleanEmail));
     await redis.del(attemptsKey(cleanEmail));

@@ -1,6 +1,6 @@
 import express from "express";
 import { requireAuth } from "../middleware/auth.js";
-import { createsubscription } from "../controllers/subscriptioncontrollers.js";
+import { subscriptionplan_user } from "../scripts/subscriptionPlan.js";
 import { PAYMENTMODE } from "../config/razorpay.js";
 import {
   verify,

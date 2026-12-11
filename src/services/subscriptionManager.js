@@ -1,8 +1,14 @@
+import { subscribe } from "node:diagnostics_channel";
 import pool from "../config/db.js";
-import { PAYMENT_MODE, PLAN } from "../config/razorpay.js";
-import { cancelSubscription } from "./payementProvider.js";
-import { fetchSubscription } from "./paymentProvider.js";
+import { PAYMENTMODE, PLAN } from "../config/razorpay.js";
+import { cancelSubscription, fetchSubscription } from "./payementProvider.js";
+
 const DAY_MS = 24 * 60 * 60 * 1000;
+const formatDate = (date) =>
+  date.toLocaleDateString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    dateStyle: "medium",
+  });
 export async function loadRow(userId) {
   const result = await pool.query(
     "SELECT *FROM subscriptions where user_id =$1",
@@ -10,8 +16,28 @@ export async function loadRow(userId) {
   );
   return result.rows[0] ?? null;
 }
-export async function getSubscription(userId) {
-  const row = await loadRow(userId);
+// export async function getSubscription(userId) {
+//   const row = await loadRow(userId);
+//   if (!row) {
+//     return {
+//       active: false,
+//       status: none,
+//       expires_at: null,
+//       cancel_at_period_end: false,
+//       day_left: 0,
+//     };
+//   }
+//   const end = row.current_period_end ? new Date(current_period_end) : null;
+//   const active = end !== null && end > new Date();
+//   return {
+//     active,
+//     status: row.status,
+//     expires_at: end,
+//     day_left: active ? Math.ceil((end.getTime() - Date.now()) / DAY_MS) : 0,
+//     cancel_at_period_end: row.cancel_at_period_end,
+//   };
+// }
+export async function describeSubscription(row = new Date()) {
   if (!row) {
     return {
       active: false,
@@ -19,18 +45,66 @@ export async function getSubscription(userId) {
       expires_at: null,
       cancel_at_period_end: false,
       day_left: 0,
+      in_grace_period: false,
+      message: null,
+      action: subscribe,
+      pay_link: null,
     };
   }
+  const row = await loadRow(userId);
   const end = row.current_period_end ? new Date(current_period_end) : null;
-  const active = end !== null && end > new Date();
+  const paidActive = end !== null && end > new Date();
+  const graceEnd =
+    end !== null && row.status === "pending"
+      ? new Date(end.getTime() + PLAN.graceDays * DAY_MS)
+      : null;
+  const inGrace = !paidActive && graceEnd !== null && graceEnd > now;
+  const active = paidActive || inGrace;
+  const accessEnd = inGrace ? graceEnd : end;
+  let paymentIssue = null;
+  if (row.status === "pending") paymentIssue = "retrying";
+  if (row.status === "halted") paymentIssue = "failed";
+  let message = null;
+  let action = null;
+  if (paymentIssue) {
+    action = "update-payement";
+    if (active) {
+      message =
+        `Your last payment failed. Premium stays on until ${formatDate(accessEnd)}. ` +
+        (paymentIssue === "retrying"
+          ? "We are trying again automatically. "
+          : "") +
+        "Update your payment method to keep it.";
+    } else {
+      message =
+        "Your last payment failed and Premium is paused. Update your payment method to get it back.";
+    }
+  } else if (active && row.cancel_at_period_end) {
+    message = `Premium will end on ${formatDate(end)}. No more payments will be taken.`;
+  } else if (!active) {
+    message =
+      "Your subscription has ended. Subscribe again to get Premium back.";
+    action = "subscribe";
+  }
   return {
     active,
     status: row.status,
-    expires_at: end,
-    day_left: active ? Math.ceil((end.getTime() - Date.now()) / DAY_MS) : 0,
+    expires_at: accessEnd,
+    days_left: active ? Math.ceil((accessEnd - now) / DAY_MS) : 0,
     cancel_at_period_end: row.cancel_at_period_end,
+    payment_issue: paymentIssue,
+    in_grace_period: inGrace,
+    message,
+    action,
+    // customer is link se paisa bhar sakta hai
+    pay_link: paymentIssue ? (row.short_url ?? null) : null,
   };
 }
+
+export async function getSubscription(userId) {
+  return describeSubscription(await loadRow(userId));
+}
+
 export async function startSubscription(userId, sub) {
   await pool.query(
     `
@@ -70,7 +144,7 @@ export async function syncSubscrption(userId) {
   return result.rows[0];
 }
 export async function activateAfterPayment(userId) {
-  if (PAYMENT_MODE === "razorpay") {
+  if (PAYMENTMODE === "razorpay") {
     const row = await syncSubscrption(userId);
     if (row && !row.current_period_end) {
       await pool.query(
@@ -108,4 +182,134 @@ export async function markCancelSubscription(userId) {
   WHERE user_id=$1`,
     [userId],
   );
+}
+export async function processWebhook(eventId, event) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const inserted = await client.query(
+      ` INSERT INTO webhook_events (event_id,event_type)
+      VALUES($1,$2)
+      ON CONFLICT (event_id) DO NOTHING
+      RETURNING event_id`,
+      [eventId, String(event.event)],
+    );
+    if (inserted.rowCount === 0) {
+      await client.query("ROLLBACK");
+      return "duplicate";
+    }
+    // event ?.payload?.subscription?.entity===event &&  event.payload && event.payload.subscription && event.payload.subscription.entity;
+    const entity = event?.payload?.subscription?.entity;
+    const payment = event?.payload?.payment?.entity;
+    const isSuccessfulPayment =
+      event.event === "subscription.charged" ||
+      (event.event === "payment.captured" && payment?.subscription_id);
+
+    if (isSuccessfulPayment && payment?.id) {
+      const paymentInsert = await client.query(
+        `INSERT INTO subscription_payments
+         (razorpay_payment_id, razorpay_subscription_id, status)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (razorpay_payment_id) DO NOTHING
+         RETURNING razorpay_payment_id`,
+        [
+          payment.id,
+          payment.subscription_id || entity?.id,
+          payment.status || "captured",
+        ],
+      );
+
+      if (paymentInsert.rowCount === 0) {
+        await client.query("COMMIT");
+        return "duplicate_payment";
+      }
+    }
+    if (entity?.id) {
+      const end = entity.current_end
+        ? new Date(entity.current_end * 1000)
+        : null;
+      const eventTime = event.created_at
+        ? new Date(event.created_at * 1000)
+        : new Date();
+
+      await client.query(
+        `UPDATE subscriptions
+         SET
+           status = CASE
+             WHEN $5::timestamptz >= COALESCE(last_event_at, 'epoch'::timestamptz)
+             THEN $2
+             ELSE status
+           END,
+           
+           last_failed_at = CASE
+             WHEN $5::timestamptz >= COALESCE(last_event_at, 'epoch'::timestamptz)
+                  AND $2 IN ('pending', 'halted')
+             THEN $5
+             ELSE last_failed_at
+           END,
+
+           current_period_end = CASE
+             WHEN $3::timestamptz IS NOT NULL
+             THEN GREATEST(current_period_end, $3::timestamptz)
+             ELSE current_period_end
+           END,
+
+           paid_count = GREATEST(
+             COALESCE(paid_count, 0),
+             $4::int
+           ),
+
+           last_event_at = GREATEST(
+             COALESCE(last_event_at, 'epoch'::timestamptz),
+             $5::timestamptz
+           ),
+
+           last_synced_at = NOW(),
+           updated_at = NOW()
+
+         WHERE razorpay_subscription_id = $1`,
+        [
+          entity.id,
+          String(entity.status),
+          end,
+          entity.paid_count ?? 0,
+          eventTime,
+        ],
+      );
+    }
+    await client.query("COMMIT");
+    return "processed";
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function reconcileSubscriptions() {
+  if (PAYMENTMODE === "razorpay") {
+    return;
+  }
+  try {
+    const due = await pool.query(`
+    SELECT user_id FROM subscriptions
+    WHERE Status IN('created','pending','authenticated''active'),
+    AND (status<>'created'OR created_at>NOW()-INTERVAL'2days'),
+    AND(current_period_end IS NULL or current_period_end<NOW()-INTERVEL'2days')
+     AND last_synced_at < NOW() - INTERVAL '6 hours'
+       ORDER BY last_synced_at
+       LIMIT 50`);
+    for (const { userId } of due.rows) {
+      try {
+        await syncSubscrption(userId);
+      } catch (error) {
+        console.error(
+          "[SUBSCRIPTION] sync failed for user ${user_id}:`, error.message",
+        );
+      }
+    }
+  } catch (error) {
+    console.error("subscriptions reconcile failed");
+  }
 }

@@ -1,3 +1,4 @@
+import MimeNode from "nodemailer/lib/mime-node";
 import { sentremaideremail } from "./mailer.js";
 
 const Interval_ms = (Number(process.env.TASK_CHECK_SECONDS) || 60) * 1000;
@@ -61,6 +62,15 @@ async function checkTasks() {
       resetColumn: "remainder_sent_at",
     });
   } catch (error) {
-    console;
+    console.error("[REMINDER] failed:", error);
   }
+   finally {
+    running = false;
+  }
+}
+export function startScheduler() {
+  console.log(`[SCHEDULER] checking every${Interval_ms/ 1000} seconds`);
+  checkTasks();
+  setInterval(reconcileSubscriptions, 60 * 60 * 1000); 
+  return setInterval(checkTasks, Interval_ms);
 }

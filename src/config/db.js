@@ -67,8 +67,7 @@ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   note TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`);
-}
-await pool.query(`
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS subscriptions (
       user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
       razorpay_subscription_id TEXT NOT NULL UNIQUE,
@@ -81,4 +80,25 @@ await pool.query(`
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS webhook_events(
+    event_id TEXT PRIMARY KEY,
+    event_type TEXT NOT NULL ,
+    received_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+  await pool.query(`
+  ALTER TABLE subscriptions
+  ADD COLUMN IF NOT EXISTS short_url TEXT,
+  ADD COLUMN IF NOT EXISTS last_event_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS last_failed_at TIMESTAMPTZ
+`);
+  await pool.query(`
+  CREATE TABLE IF NOT EXISTS subscription_payments (
+    razorpay_payment_id TEXT PRIMARY KEY,
+    razorpay_subscription_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    paid_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )
+`);
+}
+
 export default pool;
