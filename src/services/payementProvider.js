@@ -1,7 +1,6 @@
-import { error } from "console";
 import crypto from "crypto";
 import "dotenv/config";
-import Razorpay from "../config/razorpay.js";
+import Razorpay, { PAYMENTMODE } from "../config/razorpay.js";
 const MODE = process.env.PAYMENTMODE === "razorpay" ? "razorpay" : "mock";
 if (process.env.NODE_ENV === "production" && MODE !== "razorpay") {
   throw new Error("PAYMENT_MODE must be razorpay in production");
@@ -58,7 +57,7 @@ export async function fetchSubscription(subscriptionId) {
   if (!subscriptionId) {
     throw new Error("Subscription id is required");
   }
-  if (MODE != "Razorpay") {
+  if (PAYMENTMODE != "Razorpay") {
     throw new error("Subscription MODE  is required");
   }
   const subscription = await razorpay.subscriptions.fetch(subscriptionId);
@@ -70,7 +69,7 @@ export async function fetchSubscription(subscriptionId) {
       : new Date(),
     CurrentEnd: subscription?.current_end
       ? new Date(subscription.current_end * 1000)
-      : new Date(currentStart.getTime() + PLAN_DAYS * 24 * 60 * 60 * 1000),
+      : new Date(CurrentStart.getTime() + PLAN_DAYS * 24 * 60 * 60 * 1000),
     paidCount: subscription.paid_count ?? 0,
   };
 }
@@ -108,7 +107,7 @@ export function verifyWebhookSignature(rawBody, signature) {
     .createHmac("sha256", webhookSecret)
     .update(rawBody)
     .digest();
-  const received = Buffer.from(signature, hex);
+  const received = Buffer.from(signature, "hex");
   return (
     received.length === expected.length &&
     crypto.timingSafeEqual(received, expected)

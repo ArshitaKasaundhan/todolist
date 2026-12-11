@@ -99,6 +99,15 @@ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     paid_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )
 `);
+  await pool.query(`
+ALTER TABLE subscription_payments,
+ALTER COLUMN paid_at DROP NOT NULL
+`);
+  await pool.query(`
+ALTER TABLE subscription_payments,
+ADD COLUMN IF NOT EXISTS error_code TEXT,
+ADD COLUMN IF NOT EXISTS error_description TEXT
+`);
 }
 
 export default pool;

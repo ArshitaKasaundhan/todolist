@@ -13,6 +13,7 @@ import {
   getSubscription,
   loadRow,
   startSubscription,
+  syncSubscription,
   activateAfterPayment,
   processWebhook,
   reconcileSubscriptions,
@@ -157,35 +158,31 @@ export async function devPay(req, res) {
   }
 }
 
-export async function razorpayWebhook(req,res) {
-    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
-  try{
-    if(!Buffer.isBuffer(req.body)) return res.status(415).end();
-  if(!webhookSecret){
-    console.error("[webhook] failed" ,error);
-    return res.status(500).end();
-  }
-  if(!verifyWebhookSignature(req.body,req.get("X-Razorpay-Signature"))){
-return res.status(400).json({error:"Invalid Signature"})
-  }
-  let event;
-  try{
-    event=JSON.parse(req.body.toString("utf8"))
-  }
-  catch{
-    return res.status(400).json({ error: "Invalid JSON" });
-  }
-  const eventId=req.get("razorpay-event-id")||
-  crypto.createHash("sha256")
-  .update(req.body)
-  .digest("hex");
-   const outcome = await processWebhook(eventId, event);
+export async function razorpayWebhook(req, res) {
+  const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
+  try {
+    if (!Buffer.isBuffer(req.body)) return res.status(415).end();
+    if (!webhookSecret) {
+      console.error("[webhook] failed", error);
+      return res.status(500).end();
+    }
+    if (!verifyWebhookSignature(req.body, req.get("X-Razorpay-Signature"))) {
+      return res.status(400).json({ error: "Invalid Signature" });
+    }
+    let event;
+    try {
+      event = JSON.parse(req.body.toString("utf8"));
+    } catch {
+      return res.status(400).json({ error: "Invalid JSON" });
+    }
+    const eventId =
+      req.get("razorpay-event-id") ||
+      crypto.createHash("sha256").update(req.body).digest("hex");
+    const outcome = await processWebhook(eventId, event);
     console.log(`[WEBHOOK] ${event.event} ${outcome}`);
     res.status(200).json({ status: outcome });
-}
-  catch{
- console.error("[WEBHOOK] failed:", error);
-  res.status(500).end();
+  } catch {
+    console.error("[WEBHOOK] failed:", error);
+    res.status(500).end();
   }
-
 }
