@@ -1,7 +1,5 @@
-// import postgre and dotenv file for env
 import pg from "pg";
 import "dotenv/config";
-// take Pool class from pg packets
 import { CATAGORIES, PAYMENT_MODE, DIRECTIONS } from "./constants.js";
 const { Pool } = pg;
 const sqlList = (list) =>
@@ -17,7 +15,8 @@ export async function initDb() {
     username TEXT NOT NULL,
     email TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL 
-    )`);
+    )`
+  );
   await pool.query(`
     ALTER TABLE users
     ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE
@@ -100,11 +99,11 @@ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )
 `);
   await pool.query(`
-ALTER TABLE subscription_payments,
+ALTER TABLE subscription_payments
 ALTER COLUMN paid_at DROP NOT NULL
 `);
   await pool.query(`
-ALTER TABLE subscription_payments,
+ALTER TABLE subscription_payments
 ADD COLUMN IF NOT EXISTS error_code TEXT,
 ADD COLUMN IF NOT EXISTS error_description TEXT
 `);

@@ -3,3 +3,4 @@ tasks.db
 .env
 cookies.txt
 a.txt
+tests/auth-test.sh

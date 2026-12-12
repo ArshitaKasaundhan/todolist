@@ -5,7 +5,7 @@ import { error } from "node:console";
 const envPath = fileURLToPath(new URL("../../.env", import.meta.url));
 dotenv.config({ path: envPath });
 export const PAYMENTMODE = process.env.PAYMENT_MODE;
-if (processWebhook.env.NODE_ENV === "production" && PAYMENTMODE !== razorpay) {
+if (process.env.NODE_ENV === "production" && PAYMENTMODE !== razorpay) {
   throw new error("Production requires Razorpay payment mode");
 }
 const razorpay = new Razorpay({

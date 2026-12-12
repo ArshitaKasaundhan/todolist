@@ -20,7 +20,7 @@ export function setAuthCookie(res, userId) {
   const token = jwt.sign({ userId }, process.env.JWT_SECRET, {
     expiresIn: `${TOKEN_DAYS}d`,
     jwtid: crypto.randomUUID(),
-    algorithm: ["HS256"],
+    algorithm: "HS256",
   });
   res.cookie("token", token, cookieOptions);
 }

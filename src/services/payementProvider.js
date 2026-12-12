@@ -12,11 +12,11 @@ if (MODE === "razorpay") {
   if (!RAZORPAY_KEY_ID || !RAZORPAY_KEY_SECRET) {
     throw new Error("Razorpay API credentials are missing");
   }
-  const { default: Razorpay } = await import("razorpay");
-  razorpay = new Razorpay({
-    key_id: RAZORPAY_KEY_ID,
-    key_secret: RAZORPAY_KEY_SECRET,
-  });
+//   const { default: Razorpay } = await import("razorpay");
+//   razorpay = new Razorpay({
+//     key_id: RAZORPAY_KEY_ID,
+//     key_secret: RAZORPAY_KEY_SECRET,
+//   });
 }
 const secret =
   MODE === "razorpay"
@@ -57,8 +57,8 @@ export async function fetchSubscription(subscriptionId) {
   if (!subscriptionId) {
     throw new Error("Subscription id is required");
   }
-  if (PAYMENTMODE != "Razorpay") {
-    throw new error("Subscription MODE  is required");
+  if (PAYMENTMODE != "razorpay") {
+    throw new Error("Subscription MODE  is required");
   }
   const subscription = await razorpay.subscriptions.fetch(subscriptionId);
   return {
@@ -69,8 +69,8 @@ export async function fetchSubscription(subscriptionId) {
       : new Date(),
     CurrentEnd: subscription?.current_end
       ? new Date(subscription.current_end * 1000)
-      : new Date(CurrentStart.getTime() + PLAN_DAYS * 24 * 60 * 60 * 1000),
-    paidCount: subscription.paid_count ?? 0,
+      : new Date(),
+    paidCount: Number(subscription.paid_count ?? 0),
   };
 }
 export async function cancelSubscription(

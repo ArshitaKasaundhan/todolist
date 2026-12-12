@@ -122,7 +122,7 @@ router.post("/forgot-password", async (req, res) => {
     });
   }
 });
-// it is used to login and if the loginn right give jwt cookie
+
 router.post("/login", async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -131,6 +131,7 @@ router.post("/login", async (req, res) => {
       return res.status(400).json({ error: "Email and password are required" });
     }
     const cleanEmail = email.trim().toLowerCase();
+
     const result = await pool.query(
       "SELECT id, username, email, password_hash,email_verified FROM users WHERE email = $1",
       [cleanEmail],
@@ -145,8 +146,8 @@ router.post("/login", async (req, res) => {
       return res.status(403).json({ error: "please verify your email first." });
     }
     const otp = generateOtp();
-    await redis.set(otpKey(cleanEmail), otp, { EX: OTP_TTL });
-    // delete the no of attempt reset it
+    const hashedOtp = await bcrypt.hash(otp, saltRounds);
+    await redis.set(otpKey(cleanEmail), hashedOtp, { EX: OTP_TTL });
     await redis.del(attemptsKey(cleanEmail));
 
     try {
@@ -165,8 +166,6 @@ router.post("/login", async (req, res) => {
     res.status(500).json({ error: "Internal server error" });
   }
 });
-
-// VERIFY OTP: sahi ho to JWT cookie do
 router.post("/verify-otp", async (req, res) => {
   try {
     const { email, otp } = req.body;
@@ -176,14 +175,14 @@ router.post("/verify-otp", async (req, res) => {
     }
 
     const cleanEmail = email.trim().toLowerCase();
-
+    const expectedOtp = otp.trim();
     const savedOtp = await redis.get(otpKey(cleanEmail));
     if (!savedOtp) {
       return res
         .status(400)
         .json({ error: "OTP expired or not found. Login again." });
     }
-    const isMatch = await bcrypt.compare(enteredOtp.trim(), savedOtp);
+
     const attempts = await redis.incr(attemptsKey(cleanEmail));
     if (attempts === 1) {
       await redis.expire(attemptsKey(cleanEmail), OTP_TTL);
@@ -195,7 +194,7 @@ router.post("/verify-otp", async (req, res) => {
         .status(429)
         .json({ error: "Too many wrong attempts. Login again." });
     }
-
+    const isMatch = await bcrypt.compare(expectedOtp.trim(), savedOtp);
     if (!isMatch) {
       return res.status(401).json({
         error: "Wrong OTP",
@@ -329,9 +328,8 @@ router.post("/resend", async (req, res) => {
 router.get("/me", requireAuth, async (req, res) => {
   try {
     const result = await pool.query(
-      "SELECT id, username, email FROM users WHERE id = $1",
+      "SELECT username, email FROM users WHERE id = $1",
       [req.userId],
-      verified,
     );
     if (result.rowCount === 0) {
       return res.status(401).json({ error: "User not found" });
@@ -351,7 +349,7 @@ router.post("/logout", async (req, res) => {
         algorithms: ["HS256"],
       });
       const ttl = payload.exp - Math.floor(Date.now() / 1000);
-      if (ttl > 0) await rkyedis.set(`b1:${payload.jti}`, "1", { EX: ttl });
+      if (ttl > 0) await redis.set(`b1:${payload.jti}`, "1", { EX: ttl });
     } catch (error) {}
   }
   res.clearCookie("token");

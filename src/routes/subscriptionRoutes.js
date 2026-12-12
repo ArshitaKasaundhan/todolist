@@ -9,7 +9,7 @@ import {
   getMe,
   premiumCheck,
   devPay,
-} from "../controllers/subscriptioncontrollers.js";
+} from "../controllers/subscriptionControllers.js";
 import { requirePremium } from "../middleware/requirePremium.js";
 const router = express.Router();
 router.get("/me", getMe);

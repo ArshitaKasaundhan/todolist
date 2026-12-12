@@ -2,6 +2,7 @@ import { subscribe } from "node:diagnostics_channel";
 import pool from "../config/db.js";
 import { PAYMENTMODE, PLAN } from "../config/razorpay.js";
 import { cancelSubscription, fetchSubscription } from "./payementProvider.js";
+import { error } from "node:console";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const formatDate = (date) =>
@@ -30,7 +31,7 @@ export async function describeSubscription(row = new Date()) {
       pay_link: null,
     };
   }
-  const row = await loadRow(userId);
+  const rows = await loadRow(userId);
   const end = row.current_period_end ? new Date(current_period_end) : null;
   const paidActive = end !== null && end > new Date();
   const graceEnd =
@@ -83,23 +84,63 @@ export async function getSubscription(userId) {
   return describeSubscription(await loadRow(userId));
 }
 
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const isTemporaryDBError = (error) => {
+  return [
+    "08000",
+    "08003",
+    "08006",
+    "40001",
+    "40P01",
+    "57P01",
+    "57P02",
+    "57P03",
+  ].includes(error.code);
+};
+
 export async function startSubscription(userId, sub) {
-  await pool.query(
-    `
+  if (!sub?.id || !sub?.status) {
+    throw new Error("Invalid subscription details");
+  }
+  for (let a = 1; a <= 3; a++) {
+    try {
+      const result = await pool.query(
+        `
         INSERT INTO subscriptions
         (user_id, razorpay_subscription_id, status)
         VALUES ($1, $2, $3)
-          ON CONFLICT (user_id) DO UPDATE
-     SET razorpay_subscription_id = EXCLUDED.razorpay_subscription_id,
-         status = EXCLUDED.status,
-         current_period_end = NULL,
-         cancel_at_period_end = FALSE,
-         paid_count = 0,
-         last_synced_at = NOW(),
-         updated_at = NOW()
-        `,
-    [userId, sub.id, sub.status],
-  );
+         ON CONFLICT (user_id) DO NOTHING
+    RETURNING user_id`,
+        [userId, sub.id, sub.status],
+      );
+      if (result.rowCount === 1) {
+        return result.rows[0];
+      }
+      const existing = await loadRow(userId);
+      if (existing?.razorpay_subscription_id === sub.id) {
+        return existing;
+      }
+      const error = new Error(
+        "Another subscription already exists for this user",
+      );
+
+      error.code = "SUBSCRIPTION_EXISTS";
+      throw error;
+    } catch (error) {
+      if (
+        error.code === "SUBSCRIPTION_EXISTS" ||
+        !isTemporaryDBError(error) ||
+        attempt === 3
+      ) {
+        throw error;
+      }
+
+      console.error(`Database save attempt ${attempt} failed:`, error.message);
+
+      await wait(500 * 2 ** (attempt - 1));
+    }
+  }
 }
 export async function syncSubscription(userId) {
   const row = await loadRow(userId);
@@ -137,15 +178,18 @@ export async function syncSubscription(userId) {
   return result.rows[0];
 }
 export async function activateAfterPayment(userId) {
-  const row = await syncSubscrption(userId);
   if (!row) {
     return null;
   }
+  const synced = await syncSubscription();
   if (PAYMENTMODE === "razorpay") {
     {
-      const synced = await syncSubscription(userId);
+      if (synced.status !== "active") {
+        throw new Error("Subscripion is not active");
+      }
       return synced;
     }
+
     if (!row.current_period_end) {
       const result = await pool.query(
         `UPDATE subscriptions
@@ -185,7 +229,7 @@ export async function markCancelSubscription(userId) {
   await pool.query(
     `
   UPDATE subcriptions,
-  SET cancel_at_period_end=TRUE<
+  SET cancel_at_period_end=TRUE,
   updated_at=NOW(),
   WHERE user_id=$1`,
     [userId],

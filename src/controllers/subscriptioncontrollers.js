@@ -43,10 +43,31 @@ export async function checkout(req, res) {
         error: "you already have an active plan",
       });
     }
-    const sub = await subscriptionplan_user({
-      userId: req.userId,
-    });
-    await startSubscription(req.userId, sub);
+    let sub;
+    try {
+      sub = await subscriptionplan_user({
+        userId: req.userId,
+      });
+    } catch (error) {
+      console.error("Razorpay creation failed", error);
+      return res.status(502).json({
+        message: "Unable to create subscription with payment provider",
+      });
+    }
+    try {
+      await startSubscription(req.userId, sub);
+    } catch (error) {
+      console.error(
+        "[CREATION] Razorpay subscription created but not save",
+        error,
+      );
+      return res
+        .status(500)
+        .json({
+          error: "Subscription was created but could not be saved.",
+          message: "Please contact support before trying again.",
+        });
+    }
     return res.status(201).json({
       mode: PAYMENTMODE,
       subscription_id: sub.id,
