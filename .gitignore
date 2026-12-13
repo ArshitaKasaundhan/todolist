@@ -4,3 +4,4 @@ tasks.db
 cookies.txt
 a.txt
 tests/auth-test.sh
+tests/cookie-test.sh

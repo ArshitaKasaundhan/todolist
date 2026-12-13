@@ -1,7 +1,8 @@
 import crypto from "crypto";
 import "dotenv/config";
 import Razorpay, { PAYMENTMODE } from "../config/razorpay.js";
-const MODE = process.env.PAYMENTMODE === "razorpay" ? "razorpay" : "mock";
+import { randomUUID } from "node:crypto";
+const MODE = PAYMENTMODE;
 if (process.env.NODE_ENV === "production" && MODE !== "razorpay") {
   throw new Error("PAYMENT_MODE must be razorpay in production");
 }
@@ -12,11 +13,11 @@ if (MODE === "razorpay") {
   if (!RAZORPAY_KEY_ID || !RAZORPAY_KEY_SECRET) {
     throw new Error("Razorpay API credentials are missing");
   }
-//   const { default: Razorpay } = await import("razorpay");
-//   razorpay = new Razorpay({
-//     key_id: RAZORPAY_KEY_ID,
-//     key_secret: RAZORPAY_KEY_SECRET,
-//   });
+  //   const { default: Razorpay } = await import("razorpay");
+  //   razorpay = new Razorpay({
+  //     key_id: RAZORPAY_KEY_ID,
+  //     key_secret: RAZORPAY_KEY_SECRET,
+  //   });
 }
 const secret =
   MODE === "razorpay"
@@ -25,7 +26,35 @@ const secret =
 if (!secret || secret.length < 16) {
   throw new error("RAZORPAY credentials are required");
 }
-export const paymentMode = MODE;
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function isRetryableAPIError(error) {
+  const status = Number(error.statusCode);
+
+  return (
+    status === 429 ||
+    status >= 500 ||
+    ["ETIMEDOUT", "ECONNRESET", "ECONNABORTED", "EAI_AGAIN"].includes(
+      error.code,
+    )
+  );
+}
+async function retryAPIRequest(request) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      return await request();
+    } catch (error) {
+      if (!isRetryableAPIError(error) || attempt === 3) {
+        throw error;
+      }
+
+      console.error(`Razorpay API retry ${attempt}:`, error.message);
+
+      await wait(500 * 2 ** (attempt - 1));
+    }
+  }
+}
 
 function sign(subscriptionId, paymentId) {
   if (!subscriptionId || !paymentId) {
@@ -60,7 +89,9 @@ export async function fetchSubscription(subscriptionId) {
   if (PAYMENTMODE != "razorpay") {
     throw new Error("Subscription MODE  is required");
   }
-  const subscription = await razorpay.subscriptions.fetch(subscriptionId);
+  const subscription = await retryAPIRequest(() =>
+    razorpay.subscriptions.fetch(subscriptionId),
+  );
   return {
     id: subscription.id,
     status: subscription.status,
@@ -112,4 +143,16 @@ export function verifyWebhookSignature(rawBody, signature) {
     received.length === expected.length &&
     crypto.timingSafeEqual(received, expected)
   );
+}
+export function mockPay(subscriptionId) {
+  if (!subscriptionId) {
+    throw new Error("Subscription ID is required");
+  }
+
+  return {
+    id: `mock_pay_${randomUUID()}`,
+    subscription_id: subscriptionId,
+    status: "captured",
+    method: "mock",
+  };
 }

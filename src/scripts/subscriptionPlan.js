@@ -1,7 +1,21 @@
-import razorpay from "../config/razorpay.js";
+import razorpay, { PAYMENTMODE } from "../config/razorpay.js";
 import "dotenv/config";
 
 export async function subscriptionplan_user({ userId }) {
+  if (!userId) {
+    throw new Error("User ID is required");
+  }
+  if (PAYMENTMODE === "mock") {
+    return {
+      id: `mock_${crypto.randomUUID()}`,
+      status: "created",
+    };
+  }
+
+  if (PAYMENTMODE !== "razorpay") {
+    throw new Error("Invalid payment mode");
+  }
+
   const planId = process.env.RAZORPAY_PLAN_ID;
   if (!planId) {
     throw new Error("RAZORPAY_PLAN_ID is not configured");
@@ -15,7 +29,7 @@ export async function subscriptionplan_user({ userId }) {
       notes: {
         product: "lifeos",
         plan_type: "premium",
-        user_id: String(userId),
+        user_id: String(user_id),
       },
     });
     if (!subscription?.id) {

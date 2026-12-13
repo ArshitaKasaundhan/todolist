@@ -1,6 +1,6 @@
 import pg from "pg";
 import "dotenv/config";
-import { CATAGORIES, PAYMENT_MODE, DIRECTIONS } from "./constants.js";
+import { CATAGORIES, PAYMENT_MODE, DIRECTIONS } from "../../../Expense tracker/constants.js";
 const { Pool } = pg;
 const sqlList = (list) =>
   list.map((item) => `'${String(item).replaceAll("'", "''")}'`).join(", ");
@@ -15,8 +15,7 @@ export async function initDb() {
     username TEXT NOT NULL,
     email TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL 
-    )`
-  );
+    )`);
   await pool.query(`
     ALTER TABLE users
     ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE
@@ -29,43 +28,30 @@ export async function initDb() {
       is_completed BOOLEAN NOT NULL DEFAULT FALSE
     )
   `);
-  await pool.query(
-    `CREATE TABLE IF NOT EXISTS expenses(
-     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-     name TEXT NOT NULL,
-     category TEXT NOT NULL CHECK(category IN(${sqlList(CATAGORIES)})),
-     amount NUMERIC(12,2) NOT NULL CHECK(amount>0),
-     payement_mode TEXT NOT NULL CHECK(payement_mode IN(${sqlList(PAYMENT_MODE)})),
-     note TEXT,
-     CREATED_AT TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )`,
-  );
-  await pool.query(
-    `CREATE TABLE IF NOT EXISTS loans(
-id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-name TEXT NOT NULL,
-friend_name TEXT NOT NULL,
-directions TEXT NOT NULL CHECK(directions IN(${sqlList(DIRECTIONS)})),
-amount NUMERIC(12,2) NOT NULL CHECK(amount>0),
-amount_paid NUMERIC(12,2) NOT NULL ,
-loan_date DATE NOT NULL,
-note TEXT,
-created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-)`,
-  );
   await pool.query(`
-  CREATE TABLE IF NOT EXISTS upcoming_expenses(
-  ID INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  category TEXT NOT NULL CHECK(category IN(${sqlList(CATAGORIES)})),
-  amount NUMERIC(12,2) NOT NULL  CHECK(amount>0),
-  due_date DATE NOT NULL,
-  note TEXT,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-  )`);
+  UPDATE tasks
+  SET task_type = 'personal'
+  WHERE task_type IS NULL
+`);
+
+  await pool.query(`
+  ALTER TABLE tasks
+  ALTER COLUMN task_type SET DEFAULT 'personal',
+  ALTER COLUMN task_type SET NOT NULL
+`);
+  await pool.query(`
+  ALTER TABLE tasks
+  ADD COLUMN IF NOT EXISTS priority INTEGER NOT NULL DEFAULT 4
+`);
+  await pool.query(`
+  ALTER TABLE tasks
+  ADD COLUMN IF NOT EXISTS due_at TIMESTAMPTZ
+`);
+  await pool.query(`
+  ALTER TABLE tasks
+  ADD COLUMN IF NOT EXISTS remind_at TIMESTAMPTZ
+`);
+  
   await pool.query(`
     CREATE TABLE IF NOT EXISTS subscriptions (
       user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

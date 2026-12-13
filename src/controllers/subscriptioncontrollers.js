@@ -5,6 +5,7 @@ import {
   cancelSubscription,
   verifySignature,
   verifyWebhookSignature,
+  mockPay,
 } from "../services/payementProvider.js";
 import { subscriptionplan_user } from "../scripts/subscriptionPlan.js";
 
@@ -21,7 +22,7 @@ import {
 
 export async function getMe(req, res) {
   try {
-    const sub = await getSubscription(req.userId);
+    const sub = await getSubscription(req.user_id);
     res.json(sub);
   } catch (error) {
     console.error(error);
@@ -37,16 +38,28 @@ export async function checkout(req, res) {
         error: "RAZORPAY PLAN_id is not set",
       });
     }
-    const current = await getSubscription(req.userId);
+
+    const current = await getSubscription(req.user_id);
     if (current.active) {
       return res.status(409).json({
         error: "you already have an active plan",
       });
     }
+    const existing = await loadRow(user_id);
+
+    if (existing?.status === "created") {
+      return res.status(200).json({
+        mode: PAYMENTMODE,
+        subscription_id: existing.razorpay_subscription_id,
+        key_id: PAYMENTMODE === "razorpay" ? process.env.RAZORPAY_KEY_ID : null,
+        message: "Continuing existing checkout",
+      });
+    }
+
     let sub;
     try {
       sub = await subscriptionplan_user({
-        userId: req.userId,
+        userId: req.user_id,
       });
     } catch (error) {
       console.error("Razorpay creation failed", error);
@@ -55,18 +68,16 @@ export async function checkout(req, res) {
       });
     }
     try {
-      await startSubscription(req.userId, sub);
+      await startSubscription(req.user_id, sub);
     } catch (error) {
       console.error(
         "[CREATION] Razorpay subscription created but not save",
         error,
       );
-      return res
-        .status(500)
-        .json({
-          error: "Subscription was created but could not be saved.",
-          message: "Please contact support before trying again.",
-        });
+      return res.status(500).json({
+        error: "Subscription was created but could not be saved.",
+        message: "Please contact support before trying again.",
+      });
     }
     return res.status(201).json({
       mode: PAYMENTMODE,
@@ -92,7 +103,7 @@ export async function verify(req, res) {
         error: "IDS are required",
       });
     }
-    const row = await loadRow(req.userId);
+    const row = await loadRow(req.user_id);
     if (!row) {
       return res.status(404).json({
         error: "SORRY please do the subcription first",
@@ -108,7 +119,7 @@ export async function verify(req, res) {
         error: "payement verfication failed",
       });
     }
-    await activateAfterPayment(req.userId);
+    await activateAfterPayment(req.user_id);
     return res.json(201).json({
       message: "premium created successfully",
     });
@@ -122,8 +133,8 @@ export async function verify(req, res) {
 
 export async function cancel(req, res) {
   try {
-    const row = loadRow(req.userId);
-    const current = await getSubscription(req.userId);
+    const row = loadRow(req.user_id);
+    const current = await getSubscription(req.user_id);
     if (!row || !current.active) {
       return res.status(400).json({
         error: "No active plans",
@@ -135,7 +146,7 @@ export async function cancel(req, res) {
       });
     }
     await cancelSubscription(row.razorpay_subscription_id);
-    await markCancelSubscription(req.userId);
+    await markCancelSubscription(req.user_id);
     req.json({
       message:
         "Cancellation requested. Premium stays active until the period ends.",
@@ -162,7 +173,7 @@ export async function devPay(req, res) {
       });
     }
 
-    const row = await loadRow(req.userId);
+    const row = await loadRow(req.user_id);
 
     if (!row) {
       return res.status(404).json({

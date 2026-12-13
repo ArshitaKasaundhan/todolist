@@ -15,7 +15,6 @@ function parseFutureDate(value, name) {
   if (date <= new Date()) {
     return { ok: false, error: `${name} must be in the future` };
   }
-
   return { ok: true, value: date.toISOString() };
 }
 export async function createTask(req, res) {
@@ -25,7 +24,7 @@ export async function createTask(req, res) {
       priority = 4,
       task_type,
       due_at = null,
-      remainder_time = null,
+      remind_at = null,
     } = req.body;
     if (typeof title !== "string" || !title.trim()) {
       return res.status(400).json({ error: "title not found" });
@@ -46,7 +45,7 @@ export async function createTask(req, res) {
     if (!due.ok) {
       return res.status(400).json({ error: due.error });
     }
-    const remind = parseFutureDate(remainder_time, "remind_at");
+    const remind = parseFutureDate(remind_at, "remind_at");
 
     if (!remind.ok) {
       return res.status(400).json({ error: remind.error });
@@ -64,10 +63,10 @@ export async function createTask(req, res) {
 
     const result = await pool.query(
       `INSERT INTO tasks
-       (title, task_type, priority, due_at, remind_at, userId)
-       VALUES ($1, $2, $3, $4, $5, $6)
+       (title, task_type,priority, due_at, remind_at, user_id)
+       VALUES ($1, $2, $3, $4, $5,$6)
        RETURNING *`,
-      [title.trim(), task_type, priority, due.value, remind.value, req.userId],
+      [title.trim(), task_type, priority, due.value, remind.value, req.user_id],
     );
 
     return res.status(201).json(result.rows[0]);
@@ -85,9 +84,9 @@ export async function getTasks(req, res) {
       `SELECT *,
        (is_completed = FALSE AND due_at IS NOT NULL AND due_at <= NOW()) AS is_overdue
        FROM tasks
-       WHERE userId = $1
+       WHERE user_id = $1
        ORDER BY is_completed ASC, due_at ASC NULLS LAST, priority ASC, id`,
-      [req.userId],
+      [req.user_id],
     );
 
     return res.status(200).json(result.rows);
@@ -117,9 +116,9 @@ export async function updateTask(req, res) {
     const result = await pool.query(
       `UPDATE tasks
        SET is_completed = $1
-       WHERE id = $2 AND userId = $3
+       WHERE id = $2 AND user_id = $3
        RETURNING *`,
-      [is_completed, id, req.userId],
+      [is_completed, id, req.user_id],
     );
 
     if (result.rowCount === 0) {
@@ -148,9 +147,9 @@ export async function deleteTask(req, res) {
 
     const result = await pool.query(
       `DELETE FROM tasks
-       WHERE id = $1 AND userId = $2
+       WHERE id = $1 AND user_id = $2
        RETURNING id`,
-      [id, req.userId],
+      [id, req.user_id],
     );
 
     if (result.rowCount === 0) {

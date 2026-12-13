@@ -7,7 +7,6 @@ if (!process.env.JWT_SECRET) {
 }
 const TOKEN_DAYS = 7;
 export const cookieOptions = {
-  // protect the sid from the frontend so the user cannot access it
   httpOnly: true,
   // it protect the website CSRF(cross-site request forgery) protect from the attacks
   sameSite: "lax",
@@ -16,8 +15,8 @@ export const cookieOptions = {
 };
 // making the token
 
-export function setAuthCookie(res, userId) {
-  const token = jwt.sign({ userId }, process.env.JWT_SECRET, {
+export function setAuthCookie(res, user_id) {
+  const token = jwt.sign({ user_id }, process.env.JWT_SECRET, {
     expiresIn: `${TOKEN_DAYS}d`,
     jwtid: crypto.randomUUID(),
     algorithm: "HS256",
@@ -38,10 +37,9 @@ export async function requireAuth(req, res, next) {
     });
     const revoke = await redis.exists(`b1:${payload.jti}`);
     if (revoke) return res.status(401).json({ error: "loged out" });
-    req.userId = payload.userId;
+    req.user_id = payload.user_id;
     next();
   } catch {
     res.status(401).json({ error: "Invalid or expired token" });
   }
 }
-

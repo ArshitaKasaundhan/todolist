@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import pool from "../config/db.js";
 import connectRedis from "../config/redis.js";
 import { redis } from "../config/redis.js";
+import jwt from "jsonwebtoken";
 import { Router } from "express";
 import {
   sendOtpEmail,
@@ -24,10 +25,10 @@ const attemptsKey = (email) => `otp_attempts:${email}`;
 const verifyKey = (token) => `email:${token}`;
 // we use crpto because math.random is very predictable
 const generateOtp = () => String(crypto.randomInt(0, 1000000)).padStart(6, "0");
-async function sendVerification(userId, email) {
+async function sendVerification(user_id, email) {
   const token = crypto.randomBytes(32).toString("hex");
   console.log("token generate");
-  await redis.set(verifyKey(token), String(userId), { EX: VERIFY_TTL });
+  await redis.set(verifyKey(token), String(user_id), { EX: VERIFY_TTL });
   console.log("token saved");
   const base = process.env.APP_URL || "http://localhost:3000";
   console.log("verifiaction link");
@@ -254,7 +255,7 @@ router.post("/reset_password", async (req, res) => {
     const hashedPassword = await bcrypt.hash(newPassword, saltRounds);
     await pool.query("UPDATE users SET password_hash=$1 WHERE id =$2", [
       hashedPassword,
-      req.user.id,
+      req.user_id,
     ]);
     return res.json({
       message: "password change successfully",
@@ -271,15 +272,15 @@ router.get("/verify-email", async (req, res) => {
     if (typeof token !== "string" || !token) {
       return res.status(400).json({ error: "Invalid link " });
     }
-    const userId = await redis.getDel(verifyKey(token));
-    if (!userId) {
+    const user_id = await redis.getDel(verifyKey(token));
+    if (!user_id) {
       return res
         .status(400)
         .json({ error: "Link expired or already used. Request a new one." });
     }
     const result = await pool.query(
       "UPDATE users SET email_verified=TRUE WHERE id=$1 RETURNING id",
-      [userId],
+      [user_id],
     );
     if (result.rowCount === 0) {
       return res.status(400).json({ error: "User not found" });
@@ -329,7 +330,7 @@ router.get("/me", requireAuth, async (req, res) => {
   try {
     const result = await pool.query(
       "SELECT username, email FROM users WHERE id = $1",
-      [req.userId],
+      [req.user_id],
     );
     if (result.rowCount === 0) {
       return res.status(401).json({ error: "User not found" });
@@ -346,7 +347,7 @@ router.post("/logout", async (req, res) => {
   if (token) {
     try {
       const payload = jwt.verify(token, process.env.JWT_SECRET, {
-        algorithms: ["HS256"],
+        algorithms: "HS256",
       });
       const ttl = payload.exp - Math.floor(Date.now() / 1000);
       if (ttl > 0) await redis.set(`b1:${payload.jti}`, "1", { EX: ttl });

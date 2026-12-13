@@ -1,8 +1,6 @@
-import { subscribe } from "node:diagnostics_channel";
 import pool from "../config/db.js";
 import { PAYMENTMODE, PLAN } from "../config/razorpay.js";
 import { cancelSubscription, fetchSubscription } from "./payementProvider.js";
-import { error } from "node:console";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const formatDate = (date) =>
@@ -21,7 +19,7 @@ export async function describeSubscription(row = new Date()) {
   if (!row) {
     return {
       active: false,
-      status: none,
+      status: null,
       expires_at: null,
       cancel_at_period_end: false,
       day_left: 0,
@@ -31,7 +29,6 @@ export async function describeSubscription(row = new Date()) {
       pay_link: null,
     };
   }
-  const rows = await loadRow(userId);
   const end = row.current_period_end ? new Date(current_period_end) : null;
   const paidActive = end !== null && end > new Date();
   const graceEnd =
@@ -81,7 +78,8 @@ export async function describeSubscription(row = new Date()) {
 }
 
 export async function getSubscription(userId) {
-  return describeSubscription(await loadRow(userId));
+  const rows = loadRow(userId);
+  return describeSubscription(rows);
 }
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -131,14 +129,14 @@ export async function startSubscription(userId, sub) {
       if (
         error.code === "SUBSCRIPTION_EXISTS" ||
         !isTemporaryDBError(error) ||
-        attempt === 3
+        a === 3
       ) {
         throw error;
       }
 
-      console.error(`Database save attempt ${attempt} failed:`, error.message);
+      console.error(`Database save attempt ${a} failed:`, error.message);
 
-      await wait(500 * 2 ** (attempt - 1));
+      await wait(500 * 2 ** (a - 1));
     }
   }
 }
@@ -178,35 +176,37 @@ export async function syncSubscription(userId) {
   return result.rows[0];
 }
 export async function activateAfterPayment(userId) {
+  const row = await loadRow(userId);
   if (!row) {
     return null;
   }
-  const synced = await syncSubscription();
   if (PAYMENTMODE === "razorpay") {
-    {
-      if (synced.status !== "active") {
-        throw new Error("Subscripion is not active");
-      }
-      return synced;
+    const synced = await syncSubscription(userId);
+    if (synced.status !== "active") {
+      throw new Error("Subscripion is not active");
     }
+    return synced;
+  }
+  if (PAYMENTMODE !== "mock") {
+    throw new Error("Invalid payment mode");
+  }
 
-    if (!row.current_period_end) {
-      const result = await pool.query(
-        `UPDATE subscriptions
+  if (!row.current_period_end) {
+    const result = await pool.query(
+      `UPDATE subscriptions
         SET 
         status ='active',
         current_period_end=NOW()+($2::int*INTERVAL '1 day'),
-        updated_at=NOW(),
+        updated_at=NOW()
         WHERE user_id=$1 
         AND current_period_end IS NULL
         RETURNING*`,
-        [userId, PLAN.mockMonthDays],
-      );
-    }
-    return result.rows[0] ?? null;
+      [userId, PLAN.mockMonthDays],
+    );
+  }
+  return result.rows[0] ?? null;
 
-    if (row.status === "pending" || row.status === "halted") {
-    }
+  if (row.status === "pending" || row.status === "halted") {
     const result = await pool.query(
       `
     UPDATE subscriptions 
