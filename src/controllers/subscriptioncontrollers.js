@@ -38,14 +38,14 @@ export async function checkout(req, res) {
         error: "RAZORPAY PLAN_id is not set",
       });
     }
-
-    const current = await getSubscription(req.user_id);
+    const userId = req.user_id;
+    const current = await getSubscription(userId);
     if (current.active) {
       return res.status(409).json({
         error: "you already have an active plan",
       });
     }
-    const existing = await loadRow(user_id);
+    const existing = await loadRow(userId);
 
     if (existing?.status === "created") {
       return res.status(200).json({
@@ -88,6 +88,7 @@ export async function checkout(req, res) {
     console.error(error);
     res.status(500).json({
       error: "subscription failed not start",
+      details: error.message,
     });
   }
 }
@@ -172,20 +173,27 @@ export async function devPay(req, res) {
         error: "Mock payment is disabled",
       });
     }
-
-    const row = await loadRow(req.user_id);
-
+    const userId = req.user_id;
+    const row = await loadRow(userId);
     if (!row) {
       return res.status(404).json({
         error: "Start checkout first",
       });
     }
-
-    res.json(mockPay(row.razorpay_subscription_id));
+    const payment = mockPay(row.razorpay_subscription_id);
+    const activated = await activateAfterPayment(userId);
+    const subscription = await getSubscription(userId);
+    return res.status(200).json({
+      payment,
+      activated,
+      subscription,
+    });
   } catch (error) {
-    console.error(error);
-    res.status(500).json({
-      error: "Internal server error",
+    console.error("[MOCK PAYMENT ERROR]", error);
+
+    return res.status(500).json({
+      error: "Mock payment failed",
+      details: error.message,
     });
   }
 }

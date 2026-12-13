@@ -15,13 +15,15 @@ export async function loadRow(userId) {
   );
   return result.rows[0] ?? null;
 }
-export async function describeSubscription(row = new Date()) {
+export async function describeSubscription(row) {
+  const now = new Date();
   if (!row) {
     return {
       active: false,
       status: null,
       expires_at: null,
       cancel_at_period_end: false,
+      payment_issue: null,
       day_left: 0,
       in_grace_period: false,
       message: null,
@@ -29,13 +31,14 @@ export async function describeSubscription(row = new Date()) {
       pay_link: null,
     };
   }
-  const end = row.current_period_end ? new Date(current_period_end) : null;
+  const end = row.current_period_end ? new Date(row.current_period_end) : null;
+  console.log("CURRENT PERIOD END:", row.current_period_end);
   const paidActive = end !== null && end > new Date();
   const graceEnd =
     end !== null && row.status === "pending"
       ? new Date(end.getTime() + PLAN.graceDays * DAY_MS)
       : null;
-  const inGrace = !paidActive && graceEnd !== null && graceEnd > now;
+  const inGrace = !paidActive && graceEnd !== null && graceEnd > new Date();
   const active = paidActive || inGrace;
   const accessEnd = inGrace ? graceEnd : end;
   let paymentIssue = null;
@@ -44,7 +47,7 @@ export async function describeSubscription(row = new Date()) {
   let message = null;
   let action = null;
   if (paymentIssue) {
-    action = "update-payement";
+    action = "update-payment";
     if (active) {
       message =
         `Your last payment failed. Premium stays on until ${formatDate(accessEnd)}. ` +
@@ -78,8 +81,8 @@ export async function describeSubscription(row = new Date()) {
 }
 
 export async function getSubscription(userId) {
-  const rows = loadRow(userId);
-  return describeSubscription(rows);
+  const row = await loadRow(userId);
+  return describeSubscription(row);
 }
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -194,8 +197,7 @@ export async function activateAfterPayment(userId) {
   if (!row.current_period_end) {
     const result = await pool.query(
       `UPDATE subscriptions
-        SET 
-        status ='active',
+        SET status ='active',
         current_period_end=NOW()+($2::int*INTERVAL '1 day'),
         updated_at=NOW()
         WHERE user_id=$1 
@@ -203,8 +205,8 @@ export async function activateAfterPayment(userId) {
         RETURNING*`,
       [userId, PLAN.mockMonthDays],
     );
+    return result.rows[0] ?? null;
   }
-  return result.rows[0] ?? null;
 
   if (row.status === "pending" || row.status === "halted") {
     const result = await pool.query(
@@ -215,7 +217,7 @@ export async function activateAfterPayment(userId) {
       + ($2::int * INTERVAL '1 day'),
 
     paid_count=paid_count+1;
-    updated_at=NOW():
+    updated_at=NOW(),
     WHERE user_id=$1
 
   RETURNING*`,
@@ -223,7 +225,6 @@ export async function activateAfterPayment(userId) {
     );
     return result.rows[0] ?? null;
   }
-  return result;
 }
 export async function markCancelSubscription(userId) {
   await pool.query(
