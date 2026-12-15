@@ -77,10 +77,7 @@ export async function createTask(req, res) {
         req.user_id,
       ],
     );
-    console.log("Section ID:", sectionId);
-    console.log("Authenticated User:", req.user_id);
-    console.log("Inserted rows:", result.rowCount);
-    console.log("Inserted data:", result.rows);
+  
     if (result.rowCount === 0) {
       return res.status(404).json({
         error: "Section not found or you do not have access to this project",

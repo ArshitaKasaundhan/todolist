@@ -5,7 +5,7 @@ import {
   getTasks,
   updateTask,
   deleteTask,
-} from "../controllers/personal_projects.js";
+} from "../controllers/personal_projects_tasks.js";
 const router = express.Router();
 router.use(requireAuth);
 
