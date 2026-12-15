@@ -4,7 +4,7 @@ import express from "express";
 import pool, { initDb } from "./src/config/db.js";
 import connectRedis from "./src/config/redis.js";
 import authRoutes from "./src/routes/authRoutes.js";
-import taskRoutes from "./src/routes/taskRoutes.js";
+import personalProjectTaskRoutes from "./src/routes/personalProjectTaskRoutes.js";
 import { requireAuth } from "./src/middleware/auth.js";
 import subscriptionRoutes from "./src/routes/subscriptionRoutes.js";
 import { razorpayWebhook } from "./src/controllers/subscriptionControllers.js";
@@ -15,7 +15,7 @@ app.use("/subscriptions", requireAuth, subscriptionRoutes);
 app.use(express.json());
 app.use("/auth", authRoutes);
 app.use(express.static("public"));
-app.use("/tasks", taskRoutes);
+app.use("/api", personalProjectTaskRoutes);
 app.post(
   "/webhooks/razorpay",
   express.raw({ type: "application/json", limit: "1mb" }),

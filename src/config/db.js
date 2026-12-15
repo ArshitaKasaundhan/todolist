@@ -1,13 +1,16 @@
 import pg from "pg";
 import "dotenv/config";
-import { CATAGORIES, PAYMENT_MODE, DIRECTIONS } from "../../../Expense tracker/constants.js";
+import {
+  CATAGORIES,
+  PAYMENT_MODE,
+  DIRECTIONS,
+} from "../../../Expense tracker/constants.js";
 const { Pool } = pg;
 const sqlList = (list) =>
   list.map((item) => `'${String(item).replaceAll("'", "''")}'`).join(", ");
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
 });
-// it is basic initDb function  which export
 export async function initDb() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS users(
@@ -20,6 +23,85 @@ export async function initDb() {
     ALTER TABLE users
     ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE
   `);
+
+  // 1. PERSONAL PROJECTS
+  await pool.query(`
+  CREATE TABLE IF NOT EXISTS personal_projects (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    description TEXT,
+    priority INTEGER NOT NULL DEFAULT 4
+      CHECK (priority BETWEEN 1 AND 4),
+    status TEXT NOT NULL DEFAULT 'active'
+      CHECK (status IN ('active', 'completed', 'archived')),
+    deadline TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )
+`);
+
+  // 2. PERSONAL PROJECT SECTIONS
+  await pool.query(`
+  CREATE TABLE IF NOT EXISTS personal_project_sections (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    project_id INTEGER NOT NULL
+      REFERENCES personal_projects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )
+`);
+
+  // 3. PERSONAL PROJECT TASKS
+  await pool.query(`
+  CREATE TABLE IF NOT EXISTS personal_project_tasks (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    section_id INTEGER NOT NULL
+      REFERENCES personal_project_sections(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    description TEXT,
+    is_completed BOOLEAN NOT NULL DEFAULT FALSE,
+    priority INTEGER NOT NULL DEFAULT 4
+      CHECK (priority BETWEEN 1 AND 4),
+    due_at TIMESTAMPTZ,
+    remind_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )
+`);
+
+  // 4. PERSONAL PROJECT SUBTASKS
+  await pool.query(`
+  CREATE TABLE IF NOT EXISTS personal_project_subtasks (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    task_id INTEGER NOT NULL
+      REFERENCES personal_project_tasks(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    is_completed BOOLEAN NOT NULL DEFAULT FALSE,
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )
+`);
+  await pool.query(`
+  CREATE INDEX IF NOT EXISTS idx_personal_projects_user
+  ON personal_projects(user_id)
+`);
+
+  await pool.query(`
+  CREATE INDEX IF NOT EXISTS idx_personal_sections_project
+  ON personal_project_sections(project_id)
+`);
+
+  await pool.query(`
+  CREATE INDEX IF NOT EXISTS idx_personal_tasks_section
+  ON personal_project_tasks(section_id)
+`);
+
+  await pool.query(`
+  CREATE INDEX IF NOT EXISTS idx_personal_subtasks_task
+  ON personal_project_subtasks(task_id)
+`);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS tasks (
       id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -28,17 +110,6 @@ export async function initDb() {
       is_completed BOOLEAN NOT NULL DEFAULT FALSE
     )
   `);
-  await pool.query(`
-  UPDATE tasks
-  SET task_type = 'personal'
-  WHERE task_type IS NULL
-`);
-
-  await pool.query(`
-  ALTER TABLE tasks
-  ALTER COLUMN task_type SET DEFAULT 'personal',
-  ALTER COLUMN task_type SET NOT NULL
-`);
   await pool.query(`
   ALTER TABLE tasks
   ADD COLUMN IF NOT EXISTS priority INTEGER NOT NULL DEFAULT 4
@@ -49,9 +120,17 @@ export async function initDb() {
 `);
   await pool.query(`
   ALTER TABLE tasks
+  DROP COLUMN IF EXISTS task_type
+`);
+  await pool.query(`
+  ALTER TABLE tasks
   ADD COLUMN IF NOT EXISTS remind_at TIMESTAMPTZ
 `);
-  
+  await pool.query(`
+  ALTER TABLE tasks
+  DROP COLUMN IF EXISTS task_type
+`);
+
   await pool.query(`
     CREATE TABLE IF NOT EXISTS subscriptions (
       user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

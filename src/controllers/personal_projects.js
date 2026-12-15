@@ -1,5 +1,4 @@
 import pool from "../config/db.js";
-const task_types = ["personal", "professional"];
 const isValidId = (id) => /^[1-9]\d*$/.test(id) && Number(id) <= 2147483647;
 function parseFutureDate(value, name) {
   if (value === null || value === undefined) {
@@ -19,20 +18,19 @@ function parseFutureDate(value, name) {
 }
 export async function createTask(req, res) {
   try {
+    const { sectionId } = req.params;
     const {
       title,
+      description = null,
       priority = 4,
-      task_type,
       due_at = null,
       remind_at = null,
     } = req.body;
+    if (!isValidId(sectionId)) {
+      return res.status(400).json({ error: "Invalid section ID" });
+    }
     if (typeof title !== "string" || !title.trim()) {
       return res.status(400).json({ error: "title not found" });
-    }
-    if (!task_types.includes(task_type)) {
-      return res.status(400).json({
-        message: "please choose the choice",
-      });
     }
 
     if (!Number.isInteger(priority) || priority < 1 || priority > 4) {
@@ -62,13 +60,32 @@ export async function createTask(req, res) {
     }
 
     const result = await pool.query(
-      `INSERT INTO tasks
-       (title, task_type,priority, due_at, remind_at, user_id)
-       VALUES ($1, $2, $3, $4, $5,$6)
+      `INSERT INTO personal_project_tasks
+       (section_id,title,description,priority, due_at, remind_at)
+       SELECT s.id, $2, $3, $4, $5, $6
+       FROM personal_project_sections s
+       JOIN personal_projects p ON p.id = s.project_id
+       WHERE s.id = $1 AND p.user_id = $7
        RETURNING *`,
-      [title.trim(), task_type, priority, due.value, remind.value, req.user_id],
+      [
+        sectionId,
+        title.trim(),
+        description,
+        priority,
+        due.value,
+        remind.value,
+        req.user_id,
+      ],
     );
-
+    console.log("Section ID:", sectionId);
+    console.log("Authenticated User:", req.user_id);
+    console.log("Inserted rows:", result.rowCount);
+    console.log("Inserted data:", result.rows);
+    if (result.rowCount === 0) {
+      return res.status(404).json({
+        error: "Section not found or you do not have access to this project",
+      });
+    }
     return res.status(201).json(result.rows[0]);
   } catch (error) {
     console.error(error);
@@ -80,13 +97,27 @@ export async function createTask(req, res) {
 
 export async function getTasks(req, res) {
   try {
+    const { sectionId } = req.params;
+
+    if (!isValidId(sectionId)) {
+      return res.status(400).json({ error: "Invalid section ID" });
+    }
     const result = await pool.query(
-      `SELECT *,
-       (is_completed = FALSE AND due_at IS NOT NULL AND due_at <= NOW()) AS is_overdue
-       FROM tasks
-       WHERE user_id = $1
-       ORDER BY is_completed ASC, due_at ASC NULLS LAST, priority ASC, id`,
-      [req.user_id],
+      `SELECT t.*,
+       (
+         t.is_completed = FALSE
+         AND t.due_at IS NOT NULL
+         AND t.due_at <= NOW()
+       ) AS is_overdue
+       FROM personal_project_tasks t
+       JOIN personal_project_sections s ON s.id = t.section_id
+       JOIN personal_projects p ON p.id = s.project_id
+       WHERE s.id = $1 AND p.user_id = $2
+       ORDER BY t.is_completed ASC,
+                t.due_at ASC NULLS LAST,
+                t.priority ASC,
+                t.id`,
+      [sectionId, req.user_id],
     );
 
     return res.status(200).json(result.rows);
@@ -114,13 +145,17 @@ export async function updateTask(req, res) {
     }
 
     const result = await pool.query(
-      `UPDATE tasks
-       SET is_completed = $1
-       WHERE id = $2 AND user_id = $3
-       RETURNING *`,
+      `UPDATE personal_project_tasks t
+       SET is_completed = $1,
+           updated_at = NOW()
+       FROM personal_project_sections s
+       JOIN personal_projects p ON p.id = s.project_id
+       WHERE t.id = $2
+         AND t.section_id = s.id
+         AND p.user_id = $3
+       RETURNING t.*`,
       [is_completed, id, req.user_id],
     );
-
     if (result.rowCount === 0) {
       return res.status(404).json({
         error: "Task not found",
@@ -146,9 +181,14 @@ export async function deleteTask(req, res) {
     }
 
     const result = await pool.query(
-      `DELETE FROM tasks
-       WHERE id = $1 AND user_id = $2
-       RETURNING id`,
+      `DELETE FROM personal_project_tasks t
+       USING personal_project_sections s,
+             personal_projects p
+       WHERE t.id = $1
+         AND t.section_id = s.id
+         AND s.project_id = p.id
+         AND p.user_id = $2
+       RETURNING t.id`,
       [id, req.user_id],
     );
 

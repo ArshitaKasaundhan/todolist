@@ -134,7 +134,7 @@ export async function verify(req, res) {
 
 export async function cancel(req, res) {
   try {
-    const row = loadRow(req.user_id);
+    const row = await loadRow(req.user_id);
     const current = await getSubscription(req.user_id);
     if (!row || !current.active) {
       return res.status(400).json({
@@ -148,7 +148,7 @@ export async function cancel(req, res) {
     }
     await cancelSubscription(row.razorpay_subscription_id);
     await markCancelSubscription(req.user_id);
-    req.json({
+    res.json({
       message:
         "Cancellation requested. Premium stays active until the period ends.",
     });
