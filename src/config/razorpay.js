@@ -9,7 +9,7 @@ dotenv.config({ path: envPath });
 
 export const PAYMENTMODE = process.env.PAYMENT_MODE;
 
-if (process.env.NODE_ENV === "production" && PAYMENTMODE !== razorpay) {
+if (process.env.NODE_ENV === "production" && PAYMENTMODE !== "razorpay") {
   throw new error("Production requires Razorpay payment mode");
 }
 

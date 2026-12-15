@@ -14,29 +14,28 @@ import { setAuthCookie, requireAuth } from "../middleware/auth.js";
 const VERIFY_TTL = 86400;
 const router = Router();
 const saltRounds = 10;
-// import from .env otp exipiry time
 const OTP_TTL = Number(process.env.OTP_TTL_SECONDS) || 300; // seconds
 const MAX_ATTEMPTS = 5;
-// for storing otp on redis on basis of email id
-const otpKey = (email) => `otp:${email}`;
-// count the otp verification
-const attemptsKey = (email) => `otp_attempts:${email}`;
-// verification token key
+const loginOtpkey = (email) => `otp:${email}`;
+const resetOtpkey = (email) => "otp:{email}";
+const loginattemptsKey = (email) => `otp_attempts:${email}`;
+const resetattemptsKey = (email) => `otp_attempts:${email}`;
+
 const verifyKey = (token) => `email:${token}`;
-// we use crpto because math.random is very predictable
 const generateOtp = () => String(crypto.randomInt(0, 1000000)).padStart(6, "0");
+
 async function sendVerification(user_id, email) {
   const token = crypto.randomBytes(32).toString("hex");
-  console.log("token generate");
+
   await redis.set(verifyKey(token), String(user_id), { EX: VERIFY_TTL });
-  console.log("token saved");
+
   const base = process.env.APP_URL || "http://localhost:3000";
-  console.log("verifiaction link");
+
   const link = `${base}/auth/verify-email?token=${token}`;
-  console.log("Verification link:", link);
+
   await sendVerificationEmail(email, link);
 }
-// this is used to register the account
+
 router.post("/register", async (req, res) => {
   try {
     const { username, email, password } = req.body;
@@ -98,20 +97,21 @@ router.post("/forgot-password", async (req, res) => {
     const generic = {
       message: "if email is valid.otp is sent",
     };
-    const result = await pool.query("SELECT id from users WHERE email= $1", [
-      cleanEmail,
-    ]);
-    if (result.rowCount == 0) return res.json(generic);
     const allowed = await redis.set(`reset_cooldown:${cleanEmail}`, "1", {
       NX: true,
       EX: 60,
     });
+
     if (!allowed) {
       return res.status(429).json({ error: "wait till 60 seconds." });
     }
+    const result = await pool.query("SELECT id from users WHERE email= $1", [
+      cleanEmail,
+    ]);
+    if (result.rowCount == 0) return res.json(generic);
     const otp = generateOtp();
     const hashOpt = await bcrypt.hash(otp, saltRounds);
-    await redis.set(`otp:${cleanEmail}`, hashOpt, { EX: 300 });
+    await redis.set(resetOtpkey(cleanEmail), hashOpt, { EX: OTP_TTL });
     await sendResetEmail(cleanEmail, otp);
     return res.json({
       message: "If email is valid, OTP is sent.",
@@ -120,6 +120,94 @@ router.post("/forgot-password", async (req, res) => {
     console.error("Forgot password error:", error);
     return res.status(500).json({
       error: "something wrong",
+    });
+  }
+});
+
+router.post("/reset-password/verify", async (req, res) => {
+  try {
+    const { email, otp, newPassword, confirmPassword } = req.body;
+    if (
+      typeof email !== "string" ||
+      typeof otp !== "string" ||
+      typeof newPassword !== "string" ||
+      typeof confirmPassword !== "string"
+    ) {
+      return res.status(400).json({
+        error: "Email, OTP and passwords are required",
+      });
+    }
+    if (!/^\d{6}$/.test(otp.trim())) {
+      return res.status(400).json({
+        error: "OTP must be 6 digits",
+      });
+    }
+    if (newPassword.length < 8) {
+      return res.status(400).json({
+        error: "Password must contain at least 8 characters",
+      });
+    }
+
+    if (newPassword !== confirmPassword) {
+      return res.status(400).json({
+        error: "Passwords do not match",
+      });
+    }
+    const cleanEmail = email.trim().toLowerCase();
+
+    const savedOtp = await redis.get(resetOtpkey(cleanEmail));
+    if (!savedOtp) {
+      return res.status(400).json({
+        error: "OTP expired or not found. Request a new OTP.",
+      });
+    }
+    const attempts = await redis.incr(resetattemptsKey(cleanEmail));
+    if (attempts === 1) {
+      await redis.expire(resetAttemptsKey(cleanEmail), OTP_TTL);
+    }
+
+    if (attempts > MAX_ATTEMPTS) {
+      await redis.del(resetOtpkey(cleanEmail));
+      await redis.del(resetattemptsKey(cleanEmail));
+      return res.status(429).json({
+        error: "Too many wrong attempts. Request a new OTP.",
+      });
+    }
+    const isMatch = await bcrypt.compare(otp.trim(), savedOtp);
+
+    if (!isMatch) {
+      return res.status(401).json({
+        error: "Wrong OTP",
+      });
+    }
+    const userResult = await pool.query(
+      "SELECT id FROM users WHERE email = $1",
+      [cleanEmail],
+    );
+
+    if (userResult.rowCount === 0) {
+      return res.status(404).json({
+        error: "User not found",
+      });
+    }
+    const hashedPassword = await bcrypt.hash(newPassword, saltRounds);
+
+    await pool.query("UPDATE users SET password_hash = $1 WHERE id = $2", [
+      hashedPassword,
+      userResult.rows[0].id,
+    ]);
+
+    await redis.del(resetOtpkey(cleanEmail));
+    await redis.del(resetattemptsKey(cleanEmail));
+
+    return res.json({
+      message: "Password reset successfully. Please login again.",
+    });
+  } catch (error) {
+    console.error("Reset password error:", error);
+
+    return res.status(500).json({
+      error: "Internal server error",
     });
   }
 });
@@ -148,8 +236,8 @@ router.post("/login", async (req, res) => {
     }
     const otp = generateOtp();
     const hashedOtp = await bcrypt.hash(otp, saltRounds);
-    await redis.set(otpKey(cleanEmail), hashedOtp, { EX: OTP_TTL });
-    await redis.del(attemptsKey(cleanEmail));
+    await redis.set(loginOtpkey(cleanEmail), hashedOtp, { EX: OTP_TTL });
+    await redis.del(loginattemptsKey(cleanEmail));
 
     try {
       await sendOtpEmail(cleanEmail, otp);
@@ -167,6 +255,7 @@ router.post("/login", async (req, res) => {
     res.status(500).json({ error: "Internal server error" });
   }
 });
+
 router.post("/verify-otp", async (req, res) => {
   try {
     const { email, otp } = req.body;
@@ -221,26 +310,36 @@ router.post("/verify-otp", async (req, res) => {
   }
 });
 
-router.post("/reset_password", async (req, res) => {
+router.post("/change-password", requireAuth, async (req, res) => {
   try {
     const { oldPassword, newPassword, confirmPassword } = req.body;
-    if (!oldPassword || !newPassword || !confirmPassword) {
+
+    if (
+      typeof oldPassword !== "string" ||
+      typeof newPassword !== "string" ||
+      typeof confirmPassword !== "string"
+    ) {
       return res.status(400).json({
-        error: "enter all the field",
+        error: "All fields are required",
       });
     }
     if (newPassword.length < 8) {
       return res.status(400).json({
-        error: "password must be more then 8 length",
+        error: "Password must contain at least 8 characters",
+      });
+    }
+    if (newPassword !== confirmPassword) {
+      return res.status(400).json({
+        error: "Passwords do not match",
       });
     }
     const result = await pool.query(
-      "SELECT password_hash from users WHERE id =$1",
-      [req.user.id],
+      "SELECT password_hash FROM users WHERE user_id=$1 ",
+      [req.user_id],
     );
-    if (result.rowCount == 0) {
+    if (result.rowCount === 0) {
       return res.status(404).json({
-        error: "user not found ",
+        error: "User not found",
       });
     }
     const match = await bcrypt.compare(
@@ -249,23 +348,29 @@ router.post("/reset_password", async (req, res) => {
     );
     if (!match) {
       return res.status(401).json({
-        error: "password does not match",
+        error: "Old password does not match",
       });
     }
+
     const hashedPassword = await bcrypt.hash(newPassword, saltRounds);
-    await pool.query("UPDATE users SET password_hash=$1 WHERE id =$2", [
+
+    await pool.query("UPDATE users SET password_hash = $1 WHERE id = $2", [
       hashedPassword,
       req.user_id,
     ]);
+
     return res.json({
-      message: "password change successfully",
+      message: "Password changed successfully. Please login again.",
     });
   } catch (error) {
+    console.error(error);
+
     return res.status(500).json({
-      error: "something went wrong",
+      error: "Internal server error",
     });
   }
 });
+
 router.get("/verify-email", async (req, res) => {
   try {
     const { token } = req.query;
@@ -343,7 +448,7 @@ router.get("/me", requireAuth, async (req, res) => {
 });
 
 router.post("/logout", async (req, res) => {
-  const token = req.cookies.token;
+  const token = req.cookies?.token;
   if (token) {
     try {
       const payload = jwt.verify(token, process.env.JWT_SECRET, {

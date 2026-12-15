@@ -25,7 +25,7 @@ export function setAuthCookie(res, user_id) {
 }
 // used to verify the token
 export async function requireAuth(req, res, next) {
-  const token = req.cookies.token;
+  const token = req.cookies?.token;
   if (!token) {
     return res.status(401).json({ error: "Login required" });
   }
@@ -35,6 +35,9 @@ export async function requireAuth(req, res, next) {
     const payload = jwt.verify(token, process.env.JWT_SECRET, {
       algorithms: ["HS256"],
     });
+    if (!payload.jti || !payload.user_id) {
+      return res.status(401).json({ error: "Invalid token" });
+    }
     const revoke = await redis.exists(`b1:${payload.jti}`);
     if (revoke) return res.status(401).json({ error: "loged out" });
     req.user_id = payload.user_id;

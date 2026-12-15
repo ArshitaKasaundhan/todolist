@@ -10,17 +10,19 @@ import subscriptionRoutes from "./src/routes/subscriptionRoutes.js";
 import { razorpayWebhook } from "./src/controllers/subscriptionControllers.js";
 const app = express();
 app.use(cookieParser());
-app.use("/subscriptions", requireAuth, subscriptionRoutes);
-
-app.use(express.json());
-app.use("/auth", authRoutes);
-app.use(express.static("public"));
-app.use("/api", personalProjectTaskRoutes);
 app.post(
   "/webhooks/razorpay",
   express.raw({ type: "application/json", limit: "1mb" }),
   razorpayWebhook,
 );
+app.use(express.json());
+
+app.use(express.static("public"));
+
+app.use("/auth", authRoutes);
+app.use("/subscriptions", requireAuth, subscriptionRoutes);
+app.use("/api", personalProjectTaskRoutes);
+
 const port = process.env.PORT || 3000;
 
 async function startServer() {

@@ -1,13 +1,7 @@
 import pg from "pg";
 import "dotenv/config";
-import {
-  CATAGORIES,
-  PAYMENT_MODE,
-  DIRECTIONS,
-} from "../../../Expense tracker/constants.js";
 const { Pool } = pg;
-const sqlList = (list) =>
-  list.map((item) => `'${String(item).replaceAll("'", "''")}'`).join(", ");
+
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
 });
@@ -24,7 +18,6 @@ export async function initDb() {
     ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE
   `);
 
-  // 1. PERSONAL PROJECTS
   await pool.query(`
   CREATE TABLE IF NOT EXISTS personal_projects (
     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -41,7 +34,6 @@ export async function initDb() {
   )
 `);
 
-  // 2. PERSONAL PROJECT SECTIONS
   await pool.query(`
   CREATE TABLE IF NOT EXISTS personal_project_sections (
     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -52,8 +44,6 @@ export async function initDb() {
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )
 `);
-
-  // 3. PERSONAL PROJECT TASKS
   await pool.query(`
   CREATE TABLE IF NOT EXISTS personal_project_tasks (
     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -71,7 +61,6 @@ export async function initDb() {
   )
 `);
 
-  // 4. PERSONAL PROJECT SUBTASKS
   await pool.query(`
   CREATE TABLE IF NOT EXISTS personal_project_subtasks (
     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -101,34 +90,6 @@ export async function initDb() {
   await pool.query(`
   CREATE INDEX IF NOT EXISTS idx_personal_subtasks_task
   ON personal_project_subtasks(task_id)
-`);
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS tasks (
-      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      title TEXT NOT NULL,
-      is_completed BOOLEAN NOT NULL DEFAULT FALSE
-    )
-  `);
-  await pool.query(`
-  ALTER TABLE tasks
-  ADD COLUMN IF NOT EXISTS priority INTEGER NOT NULL DEFAULT 4
-`);
-  await pool.query(`
-  ALTER TABLE tasks
-  ADD COLUMN IF NOT EXISTS due_at TIMESTAMPTZ
-`);
-  await pool.query(`
-  ALTER TABLE tasks
-  DROP COLUMN IF EXISTS task_type
-`);
-  await pool.query(`
-  ALTER TABLE tasks
-  ADD COLUMN IF NOT EXISTS remind_at TIMESTAMPTZ
-`);
-  await pool.query(`
-  ALTER TABLE tasks
-  DROP COLUMN IF EXISTS task_type
 `);
 
   await pool.query(`

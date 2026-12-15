@@ -20,7 +20,7 @@ export async function createSubTask(req, res) {
 
     const result = await pool.query(
       `INSERT INTO personal_project_subtasks
-       (task_id,title,position)
+       (task_id,title,position=0,)
        SELECT t.id, $2, $3
        FROM personal_project_tasks t
        JOIN personal_projects_sections s ON s.id=t.section_id
