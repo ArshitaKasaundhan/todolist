@@ -73,7 +73,7 @@ export async function sendVerificationEmail(to, link) {
     html: `<p>Welcome! Click the button below to verify your email.</p>
            ${button(link, "Verify email")}
            <p>The link is valid for 24 hours.</p>`,
-    devlog: `[DEV] veriification link for ${to} :{link}`,
+    devlog: `[DEV] veriification link for ${to} :${link}`,
   });
 }
 const minutes = 5;

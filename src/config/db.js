@@ -17,7 +17,10 @@ export async function initDb() {
     ALTER TABLE users
     ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE
   `);
-
+  await pool.query(`
+  ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0
+`);
   await pool.query(`
   CREATE TABLE IF NOT EXISTS personal_projects (
     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

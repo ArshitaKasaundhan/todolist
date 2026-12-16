@@ -10,16 +10,25 @@ import {
   sendVerificationEmail,
   sendResetEmail,
 } from "../services/mailer.js";
-import { setAuthCookie, requireAuth } from "../middleware/auth.js";
+import {
+  setAuthCookie,
+  requireAuth,
+  cookieOptions,
+} from "../middleware/auth.js";
 const VERIFY_TTL = 86400;
 const router = Router();
 const saltRounds = 10;
 const OTP_TTL = Number(process.env.OTP_TTL_SECONDS) || 300; // seconds
 const MAX_ATTEMPTS = 5;
-const loginOtpkey = (email) => `otp:${email}`;
-const resetOtpkey = (email) => "otp:{email}";
-const loginattemptsKey = (email) => `otp_attempts:${email}`;
-const resetattemptsKey = (email) => `otp_attempts:${email}`;
+const COOLDOWN = 60;
+const loginOtpkey = (email) => `login_otp:${email}`;
+const resetOtpkey = (email) => `reset_otp:${email}`;
+const loginattemptsKey = (email) => `login_otp_attempts:${email}`;
+const resetattemptsKey = (email) => `reset_otp_attempts:${email}`;
+
+const loginCooldownKey = (email) => `login_cooldown:${email}`;
+const resetCooldownKey = (email) => `reset_cooldown:${email}`;
+const verifyCooldownKey = (email) => `verify_cooldown:${email}`;
 
 const verifyKey = (token) => `email:${token}`;
 const generateOtp = () => String(crypto.randomInt(0, 1000000)).padStart(6, "0");
@@ -32,8 +41,13 @@ async function sendVerification(user_id, email) {
   const base = process.env.APP_URL || "http://localhost:3000";
 
   const link = `${base}/auth/verify-email?token=${token}`;
-
-  await sendVerificationEmail(email, link);
+  console.log(link);
+  try {
+    await sendVerificationEmail(email, link);
+  } catch (error) {
+    await redis.del(verifyKey(token));
+    throw error;
+  }
 }
 
 router.post("/register", async (req, res) => {
@@ -63,9 +77,17 @@ router.post("/register", async (req, res) => {
     const result = await pool.query(
       `INSERT INTO users (username, email, password_hash )
        VALUES ($1, $2, $3)
+       ON CONFLICT (email) DO NOTHING
        RETURNING id, username, email`,
       [username.trim(), email.trim().toLowerCase(), hash],
     );
+    if (result.rowCount === 0) {
+      return res.status(202).json({
+        message:
+          "If registration is possible, a verification email will be sent.",
+      });
+    }
+
     const user = result.rows[0];
     try {
       console.log("successful");
@@ -80,7 +102,10 @@ router.post("/register", async (req, res) => {
   } catch (error) {
     // unique validation code
     if (error.code === "23505") {
-      return res.status(409).json({ error: "Email already registered" });
+      return res.status(409).json({
+        error:
+          "If registration is possible, a verification email will be sent.",
+      });
     }
     console.error(error);
     res.status(500).json({ error: "Internal server error" });
@@ -97,9 +122,9 @@ router.post("/forgot-password", async (req, res) => {
     const generic = {
       message: "if email is valid.otp is sent",
     };
-    const allowed = await redis.set(`reset_cooldown:${cleanEmail}`, "1", {
+    const allowed = await redis.set(resetCooldownKey(cleanEmail), "1", {
       NX: true,
-      EX: 60,
+      EX: COOLDOWN,
     });
 
     if (!allowed) {
@@ -111,11 +136,20 @@ router.post("/forgot-password", async (req, res) => {
     if (result.rowCount == 0) return res.json(generic);
     const otp = generateOtp();
     const hashOpt = await bcrypt.hash(otp, saltRounds);
+    await redis.del(resetOtpkey(cleanEmail), resetattemptsKey(cleanEmail));
+
     await redis.set(resetOtpkey(cleanEmail), hashOpt, { EX: OTP_TTL });
-    await sendResetEmail(cleanEmail, otp);
-    return res.json({
-      message: "If email is valid, OTP is sent.",
-    });
+    try {
+      await sendResetEmail(cleanEmail, otp);
+      return res.json(generic);
+    } catch (mailError) {
+      console.error("Reset email failed:", mailError);
+      await redis.del(
+        resetOtpkey(cleanEmail),
+        resetattemptsKey(cleanEmail),
+        resetCooldownKey(cleanEmail),
+      );
+    }
   } catch (error) {
     console.error("Forgot password error:", error);
     return res.status(500).json({
@@ -126,7 +160,7 @@ router.post("/forgot-password", async (req, res) => {
 
 router.post("/reset-password/verify", async (req, res) => {
   try {
-    const { email, otp, newPassword, confirmPassword } = req.body;
+    const { email, otp, newPassword, confirmPassword } = req.body ?? {};
     if (
       typeof email !== "string" ||
       typeof otp !== "string" ||
@@ -154,8 +188,8 @@ router.post("/reset-password/verify", async (req, res) => {
       });
     }
     const cleanEmail = email.trim().toLowerCase();
-
     const savedOtp = await redis.get(resetOtpkey(cleanEmail));
+
     if (!savedOtp) {
       return res.status(400).json({
         error: "OTP expired or not found. Request a new OTP.",
@@ -163,7 +197,7 @@ router.post("/reset-password/verify", async (req, res) => {
     }
     const attempts = await redis.incr(resetattemptsKey(cleanEmail));
     if (attempts === 1) {
-      await redis.expire(resetAttemptsKey(cleanEmail), OTP_TTL);
+      await redis.expire(resetattemptsKey(cleanEmail), OTP_TTL);
     }
 
     if (attempts > MAX_ATTEMPTS) {
@@ -192,10 +226,19 @@ router.post("/reset-password/verify", async (req, res) => {
     }
     const hashedPassword = await bcrypt.hash(newPassword, saltRounds);
 
-    await pool.query("UPDATE users SET password_hash = $1 WHERE id = $2", [
-      hashedPassword,
-      userResult.rows[0].id,
-    ]);
+    const result = await pool.query(
+      `UPDATE users
+  SET password_hash=$1,
+  token_version=COALESCE(token_version,0)+1
+  WHERE id=$2
+  RETURNING*`,
+      [hashedPassword, userResult.rows[0].id],
+    );
+    if (result.rowCount === 0) {
+      return res.status(500).json({
+        error: "Password could not be updated.",
+      });
+    }
 
     await redis.del(resetOtpkey(cleanEmail));
     await redis.del(resetattemptsKey(cleanEmail));
@@ -215,25 +258,37 @@ router.post("/reset-password/verify", async (req, res) => {
 router.post("/login", async (req, res) => {
   try {
     const { email, password } = req.body;
+    const cleanEmail = email.trim().toLowerCase();
 
     if (typeof email !== "string" || typeof password !== "string") {
       return res.status(400).json({ error: "Email and password are required" });
     }
-    const cleanEmail = email.trim().toLowerCase();
 
     const result = await pool.query(
-      "SELECT id, username, email, password_hash,email_verified FROM users WHERE email = $1",
+      "SELECT id, username, email, password_hash,email_verified,token_version FROM users WHERE email = $1",
       [cleanEmail],
     );
+    const allowed = await redis.set(loginCooldownKey(cleanEmail), "1", {
+      NX: true,
+      EX: COOLDOWN,
+    });
+
+    if (!allowed) {
+      return res.status(429).json({
+        error: "Please wait 60 seconds before requesting another OTP.",
+      });
+    }
     const user = result.rows[0];
     const isMatch =
       user && (await bcrypt.compare(password, user.password_hash));
     if (!isMatch) {
+      await redis.del(loginCooldownKey(cleanEmail));
       return res.status(401).json({ error: "Invalid email or password" });
     }
     if (!user.email_verified) {
       return res.status(403).json({ error: "please verify your email first." });
     }
+
     const otp = generateOtp();
     const hashedOtp = await bcrypt.hash(otp, saltRounds);
     await redis.set(loginOtpkey(cleanEmail), hashedOtp, { EX: OTP_TTL });
@@ -241,9 +296,12 @@ router.post("/login", async (req, res) => {
 
     try {
       await sendOtpEmail(cleanEmail, otp);
+      setAuthCookie(res, user.id, user.token_version);
     } catch (mailError) {
       console.error("Email send failed:", mailError);
-      await redis.del(otpKey(cleanEmail));
+      await redis.del(loginOtpkey(cleanEmail));
+      await redis.del(loginattemptsKey(cleanEmail));
+      await redis.del(loginCooldownKey(cleanEmail));
       return res
         .status(500)
         .json({ error: "Could not send OTP email. Try again." });
@@ -266,20 +324,23 @@ router.post("/verify-otp", async (req, res) => {
 
     const cleanEmail = email.trim().toLowerCase();
     const expectedOtp = otp.trim();
-    const savedOtp = await redis.get(otpKey(cleanEmail));
+    const savedOtp = await redis.get(loginOtpkey(cleanEmail));
     if (!savedOtp) {
       return res
         .status(400)
         .json({ error: "OTP expired or not found. Login again." });
     }
 
-    const attempts = await redis.incr(attemptsKey(cleanEmail));
+    const attempts = await redis.incr(loginattemptsKey(cleanEmail));
     if (attempts === 1) {
-      await redis.expire(attemptsKey(cleanEmail), OTP_TTL);
+      await redis.expire(loginattemptsKey(cleanEmail), OTP_TTL);
     }
     if (attempts > MAX_ATTEMPTS) {
-      await redis.del(otpKey(cleanEmail));
-      await redis.del(attemptsKey(cleanEmail));
+      await redis.del(
+        loginOtpkey(cleanEmail),
+        loginattemptsKey(cleanEmail),
+        loginCooldownKey(cleanEmail),
+      );
       return res
         .status(429)
         .json({ error: "Too many wrong attempts. Login again." });
@@ -290,20 +351,37 @@ router.post("/verify-otp", async (req, res) => {
         error: "Wrong OTP",
       });
     }
-    await redis.del(otpKey(cleanEmail));
-    await redis.del(attemptsKey(cleanEmail));
-
     const result = await pool.query(
-      "SELECT id, username, email FROM users WHERE email = $1",
+      "SELECT id, username, email,token_version FROM users WHERE email = $1",
       [cleanEmail],
     );
     const user = result.rows[0];
     if (!user) {
-      return res.status(401).json({ error: "User not found" });
+      return res.status(401).json({
+        error: "User not found",
+      });
     }
+    const keysToDelete = [
+      loginOtpkey(cleanEmail),
+      loginattemptsKey(cleanEmail),
+      loginCooldownKey(cleanEmail),
+    ];
 
-    setAuthCookie(res, user.id);
-    res.json(user);
+    const deleted = await redis.del(keysToDelete);
+
+    console.log("OTP CLEANUP:", {
+      email: cleanEmail,
+      deletedKeys: deleted,
+      remainingCooldown: await redis.get(loginCooldownKey(cleanEmail)),
+    });
+    await redis.del(
+      loginOtpkey(cleanEmail),
+      loginattemptsKey(cleanEmail),
+      loginCooldownKey(cleanEmail),
+    );
+
+    setAuthCookie(res, user.id, user.token_version);
+    return res.json(user);
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: "Internal server error" });
@@ -333,8 +411,14 @@ router.post("/change-password", requireAuth, async (req, res) => {
         error: "Passwords do not match",
       });
     }
+    if (oldPassword === newPassword) {
+      return res.status(400).json({
+        error: "New password must be different from old password.",
+      });
+    }
+
     const result = await pool.query(
-      "SELECT password_hash FROM users WHERE user_id=$1 ",
+      "SELECT password_hash FROM users WHERE id=$1 ",
       [req.user_id],
     );
     if (result.rowCount === 0) {
@@ -354,10 +438,14 @@ router.post("/change-password", requireAuth, async (req, res) => {
 
     const hashedPassword = await bcrypt.hash(newPassword, saltRounds);
 
-    await pool.query("UPDATE users SET password_hash = $1 WHERE id = $2", [
-      hashedPassword,
-      req.user_id,
-    ]);
+    await pool.query(
+      `UPDATE users SET
+       password_hash = $1,
+      token_version = COALESCE(token_version, 0) + 1
+      WHERE id = $2`,
+      [hashedPassword, req.user_id],
+    );
+    res.clearCookie("token", cookieOptions);
 
     return res.json({
       message: "Password changed successfully. Please login again.",
@@ -377,16 +465,17 @@ router.get("/verify-email", async (req, res) => {
     if (typeof token !== "string" || !token) {
       return res.status(400).json({ error: "Invalid link " });
     }
-    const user_id = await redis.getDel(verifyKey(token));
-    if (!user_id) {
+    const userId = await redis.get(verifyKey(token));
+    if (!userId) {
       return res
         .status(400)
         .json({ error: "Link expired or already used. Request a new one." });
     }
     const result = await pool.query(
-      "UPDATE users SET email_verified=TRUE WHERE id=$1 RETURNING id",
-      [user_id],
+      `UPDATE users SET email_verified=TRUE WHERE id=$1 RETURNING id`,
+      [userId],
     );
+    await redis.del(verifyKey(token));
     if (result.rowCount === 0) {
       return res.status(400).json({ error: "User not found" });
     }
@@ -398,21 +487,24 @@ router.get("/verify-email", async (req, res) => {
 });
 
 router.post("/resend", async (req, res) => {
+  const Response = {
+    message: "If the email needs verification, a link will be sent.",
+  };
   try {
     const { email } = req.body;
     if (typeof email !== "string") {
       return res.status(400).json({ error: "Email is required" });
     }
-    const cleanEmail = email.trim().toLowerCase();
+
     const result = await pool.query(
-      "SELECT id, email_verified FROM users WHERE email = $1",
+      `SELECT id, email_verified FROM users WHERE email = $1`,
       [cleanEmail],
     );
     const user = result.rows[0];
     if (user && !user.email_verified) {
-      const allowed = await redis.set(`verify_cooldown:${cleanEmail}`, "1", {
+      const allowed = await redis.set(verifyCooldownKey(cleanEmail), "1", {
         NX: true,
-        EX: 60,
+        EX: COOLDOWN,
       });
       if (!allowed) {
         return res
@@ -452,7 +544,7 @@ router.post("/logout", async (req, res) => {
   if (token) {
     try {
       const payload = jwt.verify(token, process.env.JWT_SECRET, {
-        algorithms: "HS256",
+        algorithms: ["HS256"],
       });
       const ttl = payload.exp - Math.floor(Date.now() / 1000);
       if (ttl > 0) await redis.set(`b1:${payload.jti}`, "1", { EX: ttl });
