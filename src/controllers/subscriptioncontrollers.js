@@ -226,13 +226,17 @@ export async function devPay(req, res) {
 }
 
 export async function razorpayWebhook(req, res) {
-  const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
+  const webhookSecret = process.env.MOCK_WEBHOOK_SECRET;
+  console.log("MODE:", PAYMENTMODE);
+  console.log("MOCK SECRET LOADED:", Boolean(process.env.MOCK_WEBHOOK_SECRET));
+  console.log("BODY IS BUFFER:", Buffer.isBuffer(req.body));
   try {
     if (!Buffer.isBuffer(req.body)) return res.status(415).end();
     if (!webhookSecret) {
-      console.error("[webhook] failed", error);
+      console.error("[WEBHOOK] MOCK_WEBHOOK_SECRET is missing");
       return res.status(500).end();
     }
+
     if (!verifyWebhookSignature(req.body, req.get("X-Razorpay-Signature"))) {
       return res.status(400).json({ error: "Invalid Signature" });
     }
@@ -247,7 +251,7 @@ export async function razorpayWebhook(req, res) {
       crypto.createHash("sha256").update(req.body).digest("hex");
     const outcome = await processWebhook(eventId, event);
     console.log(`[WEBHOOK] ${event.event} ${outcome}`);
-    res.status(200).json({ status: outcome });
+    return res.status(200).json({ status: outcome });
   } catch (error) {
     console.error("[WEBHOOK] failed:", error);
     res.status(500).end();

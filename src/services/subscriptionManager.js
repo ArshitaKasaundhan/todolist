@@ -228,8 +228,7 @@ export async function activateAfterPayment(userId) {
 }
 export async function markCancelSubscription(userId) {
   await pool.query(
-    `
-  UPDATE subscriptions,
+    ` UPDATE subscriptions 
   SET cancel_at_period_end=TRUE,
   updated_at=NOW()
   WHERE user_id=$1`,

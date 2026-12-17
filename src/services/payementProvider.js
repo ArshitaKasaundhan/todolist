@@ -104,23 +104,39 @@ export async function cancelSubscription(
 
   if (MODE === "razorpay") {
     const result = await retryAPIRequest(() =>
-      Razorpay.subscriptions.cancel(subscriptionId, {
+      razorpay.subscriptions.cancel(subscriptionId, {
         cancel_at_cycle_end: cancelAtCycleEnd,
       }),
     );
+    return {
+      id: result.id,
+      status: result.status,
+    };
   }
-  return {
-    id: result.id,
-    status: result.status,
-  };
+  if (MODE === "mock") {
+    return {
+      id: subscriptionId,
+      status: "cancelled",
+    };
+  }
+
+  throw new Error("Invalid payment mode");
 }
 
 export function verifyWebhookSignature(rawBody, signature) {
   const webhookSecret =
-    MODE === "razorpay" ? process.env.RAZORPAY_WEBHOOK_SECRET?.trim() : null;
+    MODE === "razorpay"
+      ? process.env.RAZORPAY_WEBHOOK_SECRET?.trim()
+      : MODE === "mock"
+        ? process.env.MOCK_WEBHOOK_SECRET?.trim()
+        : null;
   if (!webhookSecret) {
     return false;
   }
+  if (!Buffer.isBuffer(rawBody)) {
+    return false;
+  }
+
   if (typeof signature !== "string" || !/^[0-9a-f]{64}$/i.test(signature)) {
     return false;
   }
