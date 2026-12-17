@@ -77,7 +77,7 @@ export async function createTask(req, res) {
         req.user_id,
       ],
     );
-  
+
     if (result.rowCount === 0) {
       return res.status(404).json({
         error: "Section not found or you do not have access to this project",
