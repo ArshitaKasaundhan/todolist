@@ -1,6 +1,6 @@
 import razorpay from "../config/razorpay.js";
 import { PAYMENTMODE, PLAN } from "../config/razorpay.js";
-
+import crypto from "node:crypto";
 import {
   cancelSubscription,
   verifySignature,
@@ -98,7 +98,9 @@ export async function verify(req, res) {
     const { razorpay_payment_id, razorpay_signature } = req.body || {};
     if (
       typeof razorpay_payment_id !== "string" ||
-      razorpay_signature !== "string"
+      typeof razorpay_signature !== "string" ||
+      !razorpay_payment_id.trim() ||
+      !razorpay_signature.trim()
     ) {
       return res.status(400).json({
         error: "IDS are required",
@@ -108,6 +110,31 @@ export async function verify(req, res) {
     if (!row) {
       return res.status(404).json({
         error: "SORRY please do the subcription first",
+      });
+    }
+    if (PAYMENTMODE === "mock") {
+      const expectedSignature = crypto
+        .createHmac("sha256", process.env.MOCK_PAYMENT_SECRET)
+        .update(`${razorpay_payment_id}|${row.razorpay_subscription_id}`)
+        .digest("hex");
+
+      const isValid =
+        typeof razorpay_signature === "string" &&
+        crypto.timingSafeEqual(
+          Buffer.from(expectedSignature, "hex"),
+          Buffer.from(razorpay_signature, "hex"),
+        );
+
+      if (!isValid) {
+        return res.status(400).json({
+          error: "Mock payment verification failed",
+        });
+      }
+
+      await activateAfterPayment(req.user_id);
+
+      return res.status(200).json({
+        message: "Mock payment verified successfully",
       });
     }
     const isvalid = verifySignature(
@@ -121,8 +148,8 @@ export async function verify(req, res) {
       });
     }
     await activateAfterPayment(req.user_id);
-    return res.json(201).json({
-      message: "premium created successfully",
+    return res.status(201).json({
+      message: "Premium activate successfully",
     });
   } catch (error) {
     console.error(error);
@@ -221,7 +248,7 @@ export async function razorpayWebhook(req, res) {
     const outcome = await processWebhook(eventId, event);
     console.log(`[WEBHOOK] ${event.event} ${outcome}`);
     res.status(200).json({ status: outcome });
-  } catch {
+  } catch (error) {
     console.error("[WEBHOOK] failed:", error);
     res.status(500).end();
   }

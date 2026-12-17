@@ -1,30 +1,22 @@
 import crypto from "crypto";
 import "dotenv/config";
-import Razorpay, { PAYMENTMODE } from "../config/razorpay.js";
+import razorpay, { PAYMENTMODE } from "../config/razorpay.js";
 import { randomUUID } from "node:crypto";
 const MODE = PAYMENTMODE;
 if (process.env.NODE_ENV === "production" && MODE !== "razorpay") {
   throw new Error("PAYMENT_MODE must be razorpay in production");
 }
-let razorpay = null;
 if (MODE === "razorpay") {
   const { RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET } = process.env;
 
   if (!RAZORPAY_KEY_ID || !RAZORPAY_KEY_SECRET) {
     throw new Error("Razorpay API credentials are missing");
   }
-  //   const { default: Razorpay } = await import("razorpay");
-  //   razorpay = new Razorpay({
-  //     key_id: RAZORPAY_KEY_ID,
-  //     key_secret: RAZORPAY_KEY_SECRET,
-  //   });
 }
 const secret =
-  MODE === "razorpay"
-    ? process.env.RAZORPAY_KEY_ID
-    : process.env.RAZORPAY_KEY_SECRET;
-if (!secret || secret.length < 16) {
-  throw new error("RAZORPAY credentials are required");
+  MODE === "razorpay" ? process.env.RAZORPAY_KEY_SECRET?.trim() : null;
+if (MODE === "razorpay" && (!secret || secret.length < 16)) {
+  throw new Error("RAZORPAY credentials are required");
 }
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -58,19 +50,15 @@ async function retryAPIRequest(request) {
 
 function sign(subscriptionId, paymentId) {
   if (!subscriptionId || !paymentId) {
-    throw new error("sorry credentials are missing");
+    throw new Error("sorry credentials are missing");
   }
   return crypto
     .createHmac("sha256", secret)
     .update(`${paymentId}|${subscriptionId}`)
     .digest("hex");
 }
-export function verifySignature(
-  subscriptionId,
-  paymentId,
-  //generate during the payement
-  signature,
-) {
+
+export function verifySignature(subscriptionId, paymentId, signature) {
   if (!subscriptionId || !paymentId || !signature) {
     return false;
   }
@@ -82,6 +70,7 @@ export function verifySignature(
     crypto.timingSafeEqual(expected, received)
   );
 }
+
 export async function fetchSubscription(subscriptionId) {
   if (!subscriptionId) {
     throw new Error("Subscription id is required");
@@ -90,20 +79,21 @@ export async function fetchSubscription(subscriptionId) {
     throw new Error("Subscription MODE  is required");
   }
   const subscription = await retryAPIRequest(() =>
-    razorpay.subscriptions.fetch(subscriptionId),
+    Razorpay.subscriptions.fetch(subscriptionId),
   );
   return {
     id: subscription.id,
     status: subscription.status,
     CurrentStart: subscription.current_start
       ? new Date(subscription.current_start * 1000)
-      : new Date(),
+      : null,
     CurrentEnd: subscription?.current_end
       ? new Date(subscription.current_end * 1000)
-      : new Date(),
+      : null,
     paidCount: Number(subscription.paid_count ?? 0),
   };
 }
+
 export async function cancelSubscription(
   subscriptionId,
   cancelAtCycleEnd = true,
@@ -113,21 +103,21 @@ export async function cancelSubscription(
   }
 
   if (MODE === "razorpay") {
-    const result = await razorpay.subscriptions.cancel(subscriptionId, {
-      cancel_at_cycle_end: cancelAtCycleEnd,
-    });
-
-    return {
-      id: result.id,
-      status: result.status,
-    };
+    const result = await retryAPIRequest(() =>
+      Razorpay.subscriptions.cancel(subscriptionId, {
+        cancel_at_cycle_end: cancelAtCycleEnd,
+      }),
+    );
   }
   return {
-    id: subscriptionId,
-    status: "cancelled",
+    id: result.id,
+    status: result.status,
   };
 }
+
 export function verifyWebhookSignature(rawBody, signature) {
+  const webhookSecret =
+    MODE === "razorpay" ? process.env.RAZORPAY_WEBHOOK_SECRET?.trim() : null;
   if (!webhookSecret) {
     return false;
   }

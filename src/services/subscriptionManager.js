@@ -1,6 +1,6 @@
 import pool from "../config/db.js";
 import { PAYMENTMODE, PLAN } from "../config/razorpay.js";
-import { cancelSubscription, fetchSubscription } from "./payementProvider.js";
+import { fetchSubscription } from "./payementProvider.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const formatDate = (date) =>
@@ -10,7 +10,7 @@ const formatDate = (date) =>
   });
 export async function loadRow(userId) {
   const result = await pool.query(
-    "SELECT *FROM subscriptions where user_id =$1",
+    "SELECT * FROM subscriptions where user_id =$1",
     [userId],
   );
   return result.rows[0] ?? null;
@@ -24,15 +24,15 @@ export async function describeSubscription(row) {
       expires_at: null,
       cancel_at_period_end: false,
       payment_issue: null,
-      day_left: 0,
+      days_left: 0,
       in_grace_period: false,
       message: null,
-      action: subscribe,
+      action: "subscribe",
       pay_link: null,
     };
   }
   const end = row.current_period_end ? new Date(row.current_period_end) : null;
-  console.log("CURRENT PERIOD END:", row.current_period_end);
+
   const paidActive = end !== null && end > new Date();
   const graceEnd =
     end !== null && row.status === "pending"
@@ -164,14 +164,14 @@ export async function syncSubscription(userId) {
     paid_count=GREATEST(COALESCE(paid_count,0),
     $4::int),
     last_synced_at=NOW(),
-    updated_at=NOW(),
+    updated_at=NOW()
     WHERE user_id=$1
     AND (
     last_event_at IS NULL
     OR last_event_at <= $5::timestamptz
     )
     RETURNING*`,
-    [userId, remote.status, currentPeriodEnd, remote.paidCount, syncStartedAt],
+    [userId, remote.status, currentPeriodEnd, paidCount, syncStartedAt],
   );
   if (result.rowCount === 0) {
     return await loadRow(userId);
@@ -199,6 +199,7 @@ export async function activateAfterPayment(userId) {
       `UPDATE subscriptions
         SET status ='active',
         current_period_end=NOW()+($2::int*INTERVAL '1 day'),
+        paid_count = paid_count + 1,
         updated_at=NOW()
         WHERE user_id=$1 
         AND current_period_end IS NULL
@@ -215,9 +216,8 @@ export async function activateAfterPayment(userId) {
     SET status ='active',
     current_period_end=GREATEST(current_period_end, NOW())
       + ($2::int * INTERVAL '1 day'),
-
     paid_count=paid_count+1;
-    updated_at=NOW(),
+    updated_at=NOW()
     WHERE user_id=$1
 
   RETURNING*`,
@@ -229,9 +229,9 @@ export async function activateAfterPayment(userId) {
 export async function markCancelSubscription(userId) {
   await pool.query(
     `
-  UPDATE subcriptions,
+  UPDATE subscriptions,
   SET cancel_at_period_end=TRUE,
-  updated_at=NOW(),
+  updated_at=NOW()
   WHERE user_id=$1`,
     [userId],
   );
@@ -254,7 +254,9 @@ export async function processWebhook(eventId, event) {
     // event ?.payload?.subscription?.entity===event &&  event.payload && event.payload.subscription && event.payload.subscription.entity;
     const entity = event?.payload?.subscription?.entity;
     const payment = event?.payload?.payment?.entity;
-    const eventTime = new Date(event.created_at * 1000);
+    const eventTime = event.created_at
+      ? new Date(event.created_at * 1000)
+      : new Date();
 
     if (event.event === "payment.failed" && payment?.id) {
       await client.query(
@@ -321,7 +323,8 @@ export async function processWebhook(eventId, event) {
            ELSE current_period_end
            END,
 
-           paid_count = WHEN $5::timestamptz >= COALESCE(last_event_at, 'epoch'::timestamptz)
+           paid_count = CASE
+            WHEN $5::timestamptz >= COALESCE(last_event_at, 'epoch'::timestamptz)
            THEN GREATEST(COALESCE(paid_count, 0), $4::int)
            ELSE paid_count
            END,
@@ -355,24 +358,25 @@ export async function processWebhook(eventId, event) {
 }
 
 export async function reconcileSubscriptions() {
-  if (PAYMENTMODE === "razorpay") {
+  if (PAYMENTMODE !== "razorpay") {
     return;
   }
   try {
     const due = await pool.query(`
     SELECT user_id FROM subscriptions
-    WHERE Status IN('created','pending','authenticated''active'),
-    AND (status<>'created'OR created_at>NOW()-INTERVAL'2days'),
+    WHERE Status IN('created','pending','authenticated','active')
+    AND (status<>'created'OR created_at>NOW()-INTERVAL'2days')
     AND(current_period_end IS NULL or current_period_end<NOW()-INTERVEL'2days')
      AND last_synced_at < NOW() - INTERVAL '6 hours'
        ORDER BY last_synced_at
        LIMIT 50`);
-    for (const { userId } of due.rows) {
+    for (const { user_id } of due.rows) {
       try {
-        await syncSubscription(userId);
+        await syncSubscription(user_id);
       } catch (error) {
         console.error(
-          "[SUBSCRIPTION] sync failed for user ${user_id}:`, error.message",
+          `[SUBSCRIPTION] sync failed for user ${user_id}:`,
+          error.message,
         );
       }
     }

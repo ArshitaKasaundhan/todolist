@@ -1,5 +1,6 @@
 import razorpay, { PAYMENTMODE } from "../config/razorpay.js";
 import "dotenv/config";
+import { randomUUID } from "node:crypto";
 
 export async function subscriptionplan_user({ userId }) {
   if (!userId) {
@@ -29,7 +30,7 @@ export async function subscriptionplan_user({ userId }) {
       notes: {
         product: "lifeos",
         plan_type: "premium",
-        user_id: String(user_id),
+        user_id: String(userId),
       },
     });
     if (!subscription?.id) {

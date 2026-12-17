@@ -20,7 +20,7 @@ async function subscriptionplan() {
     console.log("Plan created successfully!");
     console.log("Plan ID:", plan.id);
   } catch (error) {
-    console.log("failed creation plan");
+    console.log("failed creation plan", error);
   }
 }
 subscriptionplan();
