@@ -296,7 +296,6 @@ router.post("/login", async (req, res) => {
 
     try {
       await sendOtpEmail(cleanEmail, otp);
-      setAuthCookie(res, user.id, user.token_version);
     } catch (mailError) {
       console.error("Email send failed:", mailError);
       await redis.del(loginOtpkey(cleanEmail));
