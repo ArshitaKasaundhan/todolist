@@ -9,8 +9,8 @@ import {
 const router = express.Router();
 router.use(requireAuth);
 
-router.post("/personal/tasks/:tasksId/subtasks", createSubTask);
-router.get("/personal/tasks/:tasksId/subtasks", getSubTasks);
+router.post("/personal/tasks/:taskId/subtasks", createSubTask);
+router.get("/personal/tasks/:taskId/subtasks", getSubTasks);
 router.patch("/personal/subtasks/:id", updateSubTask);
 router.delete("/personal/subtasks/:id", deleteSubTask);
 

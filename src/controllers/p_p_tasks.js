@@ -134,13 +134,24 @@ export async function updateTask(req, res) {
     if (!isValidId(id)) {
       return res.status(400).json({ error: "Invalid task ID" });
     }
-
+    const ownership = await pool.query(
+      `SELECT t.id
+       FROM personal_project_tasks t
+       JOIN personal_project_sections s ON s.id = t.section_id
+       JOIN personal_projects p ON p.id = s.project_id
+       WHERE t.id = $1 AND p.user_id = $2`,
+      [id, req.user_id],
+    );
+    if (ownership.rowCount === 0) {
+      return res.status(404).json({
+        error: "Task not found",
+      });
+    }
     if (typeof is_completed !== "boolean") {
       return res.status(400).json({
         error: "Invalid completion status",
       });
     }
-
     const result = await pool.query(
       `UPDATE personal_project_tasks t
        SET is_completed = $1,
@@ -153,6 +164,7 @@ export async function updateTask(req, res) {
        RETURNING t.*`,
       [is_completed, id, req.user_id],
     );
+
     if (result.rowCount === 0) {
       return res.status(404).json({
         error: "Task not found",

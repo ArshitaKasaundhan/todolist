@@ -1,7 +1,7 @@
 import pool from "../config/db.js";
 const isValidId = (id) => /^[1-9]\d*$/.test(id) && Number(id) <= 2147483647;
 
-export async function createSections(req, res) {
+export async function createSection(req, res) {
   try {
     const { projectId } = req.params;
     const { name } = req.body;
@@ -15,15 +15,15 @@ export async function createSections(req, res) {
     const result = await pool.query(
       `INSERT INTO personal_project_sections 
       (project_id, name, position)
-       SELECT p.id, $2,
-         COALESCE(SELECT 
-              MAX(position)+ 1
-       FROM personal_project_sections
-       WHERE project_id = p.id,
-       0)
-           FROM personal_projects p
+      SELECT p.id, $2,
+      COALESCE(
+  (SELECT MAX(position) + 1
+   FROM personal_project_sections
+   WHERE project_id = p.id),
+  0)
+       FROM personal_projects p
        WHERE p.id = $1 AND p.user_id = $3
-       RETURNING *`,
+    RETURNING*`,
       [projectId, name.trim(), req.user_id],
     );
 
@@ -41,7 +41,7 @@ export async function createSections(req, res) {
   }
 }
 
-export async function getSections(req, res) {
+export async function getSection(req, res) {
   try {
     const { projectId } = req.params;
 
@@ -56,8 +56,12 @@ export async function getSections(req, res) {
        ORDER BY s.position ASC, s.id ASC`,
       [projectId, req.user_id],
     );
-
-    return res.status(200).json(result.rows);
+    if (result.rowCount === 0) {
+      return res.status(404).json({
+        error: "Section not found",
+      });
+    }
+    return res.status(200).json(result.rows[0]);
   } catch (error) {
     console.error(error);
     return res.status(500).json({
@@ -80,12 +84,12 @@ export async function updateSection(req, res) {
 
     const result = await pool.query(
       `UPDATE personal_project_sections s
-       SET name = $1,
+       SET name = $1
        FROM personal_projects p
        WHERE s.id = $2
          AND s.project_id = p.id
          AND p.user_id = $3
-       RETURNING t.*`,
+       RETURNING s.*`,
       [name.trim(), id, req.user_id],
     );
     if (result.rowCount === 0) {
@@ -102,34 +106,34 @@ export async function updateSection(req, res) {
     });
   }
 }
-export async function deleteTask(req, res) {
+export async function deleteSection(req, res) {
   try {
     const { id } = req.params;
 
     if (!isValidId(id)) {
       return res.status(400).json({
-        error: "Invalid task ID",
+        error: "Invalid Section ID",
       });
     }
 
     const result = await pool.query(
       `DELETE FROM personal_project_sections s
-       USING     personal_projects p
+       USING personal_projects p
        WHERE s.id = $1
          AND s.project_id = p.id
          AND p.user_id = $2
-       RETURNING t.id`,
+       RETURNING s.id`,
       [id, req.user_id],
     );
 
     if (result.rowCount === 0) {
       return res.status(404).json({
-        error: "Task not found",
+        error: "Section not found",
       });
     }
 
     return res.status(200).json({
-      message: "Task deleted successfully",
+      message: "Section deleted successfully",
     });
   } catch (error) {
     console.error(error);
@@ -149,7 +153,7 @@ export async function reorderSection(req, res) {
     if (
       !Array.isArray(sectionIds) ||
       !sectionIds.every(isValidId) ||
-      new Set(sectionIds).size != sectionIds.size
+      new Set(sectionIds).size != sectionIds.length
     ) {
       return res.status(400).json({
         error: "Invalid ids ",
@@ -159,6 +163,7 @@ export async function reorderSection(req, res) {
     const project = await pool.query(
       `
       SELECT id 
+             FROM personal_projects
       WHERE id=$1 AND user_id=$2
       FOR UPDATE `,
       [projectId, req.user_id],
@@ -181,7 +186,7 @@ export async function reorderSection(req, res) {
     const existingIds = existing.rows.map((row) => String(row.id));
     const requiredIds = sectionIds.map(String);
     if (
-      existingIds !== requiredIds ||
+      existingIds.length !== requiredIds.length ||
       !existingIds.every((id) => requiredIds.includes(id))
     ) {
       await client.query("ROLLBACK");

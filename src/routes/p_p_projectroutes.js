@@ -10,8 +10,8 @@ import {
 const router = express.Router();
 router.use(requireAuth);
 
-router.post("/personal/project/:id", createProject);
-router.get("/personal/project/:id", getProject);
+router.post("/personal/projects", createProject);
+router.get("/personal/projects", getProject);
 router.patch("/personal/projects/:id", updateProject);
 router.delete("/personal/projects/:id", deleteProject);
 router.get("/personal/projects/:id", getSingleProject);

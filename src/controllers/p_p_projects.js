@@ -13,7 +13,7 @@ export async function createProject(req, res) {
     if (typeof name !== "string" || !name.trim()) {
       return res.status(400).json({ error: " Project Name not found" });
     }
-    if (description !== null && description !== "string") {
+    if (description !== null && description === "string") {
       return res.status(400).json({ error: " Project description not found" });
     }
     if (!Number.isInteger(priority) || priority < 1 || priority > 4) {
@@ -29,7 +29,7 @@ export async function createProject(req, res) {
     }
     let parseddealine = null;
     if (deadline !== null) {
-      if (deadline !== "string" || Number.isNaN(Date.parse(deadline))) {
+      if (deadline === "string" || Number.isNaN(Date.parse(deadline))) {
         return res.status(400).json({
           error: "Invalid deadline",
         });
@@ -38,10 +38,10 @@ export async function createProject(req, res) {
     }
     const result = await pool.query(
       `INSERT INTO personal_projects
-       (user_id,title,description,priority,status, deadline)
+       (user_id,name,description,priority,status, deadline)
        values($1, $2, $3, $4, $5, $6)
        RETURNING *`,
-      [req.user_id, title.trim(), description, priority, status, parseddealine],
+      [req.user_id, name.trim(), description, priority, status, parseddealine],
     );
 
     if (result.rowCount === 0) {
@@ -61,10 +61,11 @@ export async function createProject(req, res) {
 export async function getProject(req, res) {
   try {
     const result = await pool.query(
-      `SELECT *,
+      `SELECT*
        FROM personal_projects
        WHERE user_id = $1
-       ORDER BY created_at DESC, id DESC`[req.user_id],
+       ORDER BY created_at DESC, id DESC `,
+      [req.user_id],
     );
     if (result.rowCount === 0) {
       return res.status(404).json({
@@ -89,9 +90,11 @@ export async function getSingleProject(req, res) {
     }
     const result = await pool.query(
       `
-        SELECT *
-         FROM personal_project
-        WHERE id =$1 and user_id =$2`[(id, req.user_id)],
+        SELECT*
+         FROM personal_projects
+        WHERE id =$1 and user_id =$2
+       `,
+      [id, req.user_id],
     );
     if (result.rowCount === 0) {
       return res.status(404).json({
@@ -110,6 +113,10 @@ export async function updateProject(req, res) {
   try {
     const { id } = req.params;
     const { name, status, deadline, description, priority } = req.body;
+    const updates = [];
+    const values = [];
+    let index = 1;
+
     if (name !== undefined) {
       if (typeof name !== "string" || !name.trim()) {
         return res.status(400).json({

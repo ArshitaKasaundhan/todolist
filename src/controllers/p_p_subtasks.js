@@ -12,12 +12,6 @@ export async function createSubTask(req, res) {
       return res.status(400).json({ error: "title not found" });
     }
 
-    if (!Number.isInteger(position) || position < 1 || position > 4) {
-      return res.status(400).json({
-        error: "position must be between 1,2,3,4",
-      });
-    }
-
     const result = await pool.query(
       `INSERT INTO personal_project_subtasks
        (task_id,title,position)
@@ -26,14 +20,14 @@ export async function createSubTask(req, res) {
                 (SELECT MAX(st.position) + 1
                  FROM personal_project_subtasks st
                  WHERE st.task_id = t.id),
-                1
+                0
               )
        FROM personal_project_tasks t
        JOIN personal_project_sections s ON s.id=t.section_id
        JOIN personal_projects p ON p.id = s.project_id
-       WHERE t.id = $1 AND p.user_id = $4
+       WHERE t.id = $1 AND user_id = $3
        RETURNING *`,
-      [taskId, title.trim(), position, req.user_id],
+      [taskId, title.trim(), req.user_id],
     );
 
     if (result.rowCount === 0) {
@@ -61,7 +55,7 @@ export async function getSubTasks(req, res) {
       `SELECT st.*,
          (st.is_completed = FALSE)AS is_pending
        FROM personal_project_subtasks st
-       JOIN personal_project_tasks t ON t.id=st.tasks_id
+       JOIN personal_project_tasks t ON t.id=st.task_id
        JOIN personal_project_sections s ON s.id = t.section_id
        JOIN personal_projects p ON p.id = s.project_id
        WHERE s.id = $1 AND p.user_id = $2
@@ -89,16 +83,28 @@ export async function updateSubTask(req, res) {
       return res.status(400).json({ error: "Invalid task ID" });
     }
 
+    const ownership = await pool.query(
+      `SELECT st.id
+       FROM personal_project_subtasks st
+       JOIN personal_project_tasks t ON t.id=st.task_id
+       JOIN personal_project_sections s ON s.id = t.section_id
+       JOIN personal_projects p ON p.id = s.project_id
+       WHERE st.id = $1 AND p.user_id = $2`,
+      [id, req.user_id],
+    );
+    if (ownership.rowCount === 0) {
+      return res.status(404).json({
+        error: "Task not found",
+      });
+    }
     if (typeof is_completed !== "boolean") {
       return res.status(400).json({
         error: "Invalid completion status",
       });
     }
-
     const result = await pool.query(
       `UPDATE personal_project_subtasks st
-       SET is_completed = $1,
-           updated_at = NOW()
+       SET is_completed = $1
        FROM personal_project_tasks t
        JOIN personal_project_sections s ON s.id=t.section_id
        JOIN personal_projects p ON p.id = s.project_id
