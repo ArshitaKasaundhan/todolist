@@ -132,6 +132,7 @@ export async function getTasks(req, res) {
         error: "Invalid sort order",
       });
     }
+    const sortField = sort || "created_at";
     const pageNumber = Number(page);
     const limitNumber = Number(limit);
     if (
@@ -169,14 +170,32 @@ export async function getTasks(req, res) {
        JOIN personal_project_sections s ON s.id = t.section_id
        JOIN personal_projects p ON p.id = s.project_id
        WHERE ${conditions.join(" AND ")}
-       ORDER BY t.${allowedSort} ${sortOrder.toUpperCase()} NULLS LAST,
+       ORDER BY t.${sortField} ${sortOrder.toUpperCase()} NULLS LAST,
                 t.id ASC
                 LIMIT $${values.length + 1}
    OFFSET $${values.length + 2} `,
       [...values, limitNumber, offset],
     );
+    const countResult = await pool.query(
+      `SELECT COUNT(*)::int AS total_tasks
+   FROM personal_project_tasks t
+   JOIN personal_project_sections s ON s.id = t.section_id
+   JOIN personal_projects p ON p.id = s.project_id
+   WHERE ${conditions.join(" AND ")}`,
+      values,
+    );
 
-    return res.status(200).json(result.rows);
+    const totalTasks = countResult.rows[0].total_tasks;
+    const totalPages = Math.ceil(totalTasks / limitNumber);
+    return res.status(200).json({
+      tasks: result.rows,
+      pagination: {
+        totalTasks,
+        totalPages,
+        currentPage: pageNumber,
+        limit: limitNumber,
+      },
+    });
   } catch (error) {
     console.error(error);
     return res.status(500).json({
