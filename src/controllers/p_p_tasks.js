@@ -409,3 +409,36 @@ export async function getOverdueTasks(req, res) {
     });
   }
 }
+export async function getTaskStats(req, res) {
+  try {
+    const result = await pool.query(
+      `SELECT
+         COUNT(*)::int AS total_tasks,
+         COUNT(*) FILTER (WHERE t.is_completed = TRUE)::int AS completed_tasks,
+         COUNT(*) FILTER (WHERE t.is_completed = FALSE)::int AS pending_tasks,
+         COUNT(*) FILTER (
+           WHERE t.is_completed = FALSE
+             AND t.due_at IS NOT NULL
+             AND t.due_at <= NOW()
+         )::int AS overdue_tasks
+       FROM personal_project_tasks t
+       JOIN personal_project_sections s ON s.id = t.section_id
+       JOIN personal_projects p ON p.id = s.project_id
+       WHERE p.user_id = $1`,
+      [req.user_id],
+    );
+    const stats = result.rows[0];
+    const completionPercentage =
+      stats.total_tasks === 0 ? 0
+        : Math.round((stats.completed_tasks / stats.total_tasks) * 100);
+    return res.status(200).json({
+      ...stats,
+      completion_percentage: completionPercentage,
+    });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({
+      error: "Internal server error",
+    });
+  }
+}
