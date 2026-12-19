@@ -95,7 +95,14 @@ export async function createTask(req, res) {
 export async function getTasks(req, res) {
   try {
     const { sectionId } = req.params;
-    const { is_completed, priority, sort, order } = req.query;
+    const {
+      is_completed,
+      priority,
+      sort,
+      order,
+      limit = "10",
+      page = "1",
+    } = req.query;
     if (!isValidId(sectionId)) {
       return res.status(400).json({ error: "Invalid section ID" });
     }
@@ -125,6 +132,20 @@ export async function getTasks(req, res) {
         error: "Invalid sort order",
       });
     }
+    const pageNumber = Number(page);
+    const limitNumber = Number(limit);
+    if (
+      !Number.isInteger(pageNumber) ||
+      pageNumber < 1 ||
+      !Number.isInteger(limitNumber) ||
+      limitNumber < 1 ||
+      limitNumber > 100
+    ) {
+      return res.status(400).json({
+        error: "Invalid page or limit",
+      });
+    }
+    const offset = (pageNumber - 1) * limitNumber;
     const conditions = ["s.id = $1", "p.user_id = $2"];
     const values = [sectionId, req.user_id];
 
@@ -149,8 +170,10 @@ export async function getTasks(req, res) {
        JOIN personal_projects p ON p.id = s.project_id
        WHERE ${conditions.join(" AND ")}
        ORDER BY t.${allowedSort} ${sortOrder.toUpperCase()} NULLS LAST,
-                t.id ASC`,
-      values,
+                t.id ASC
+                LIMIT $${values.length + 1}
+   OFFSET $${values.length + 2} `,
+      [...values, limitNumber, offset],
     );
 
     return res.status(200).json(result.rows);
