@@ -469,3 +469,28 @@ export async function getUpcomingTasks(req, res) {
     });
   }
 }
+export async function getRemainderTasks(req, res) {
+  try {
+    const result = await pool.query(
+      `SELECT t.*,
+         s.name AS section_name,
+         p.id AS project_id,
+         p.name AS project_name
+       FROM personal_project_tasks t
+       JOIN personal_project_sections s ON s.id = t.section_id
+       JOIN personal_projects p ON p.id = s.project_id
+       WHERE p.user_id = $1
+         AND t.is_completed = FALSE
+         AND t.remind_at IS NOT NULL
+         AND t.remind_at <= NOW()
+       ORDER BY t.due_at ASC`,
+      [req.user_id],
+    );
+    return res.status(200).json(result.rows);
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({
+      error: "Internal server error",
+    });
+  }
+}
