@@ -95,10 +95,48 @@ export async function createTask(req, res) {
 export async function getTasks(req, res) {
   try {
     const { sectionId } = req.params;
-
+    const { is_completed, priority, sort, order } = req.query;
     if (!isValidId(sectionId)) {
       return res.status(400).json({ error: "Invalid section ID" });
     }
+    if (
+      is_completed !== undefined &&
+      !["true", "false"].includes(is_completed)
+    ) {
+      return res.status(400).json({
+        error: "Invalid completion filter",
+      });
+    }
+    if (priority !== undefined && !["1", "2", "3", "4"].includes(priority)) {
+      return res.status(400).json({
+        error: "Invalid priority",
+      });
+    }
+    const allowedSort = ["due_at", "priority", "created_at"];
+
+    if (sort !== undefined && !allowedSort.includes(sort)) {
+      return res.status(400).json({
+        error: "Invalid sort field",
+      });
+    }
+    const sortOrder = (order || "asc").toLowerCase();
+    if (!["asc", "desc"].includes(sortOrder)) {
+      return res.status(400).json({
+        error: "Invalid sort order",
+      });
+    }
+    const conditions = ["s.id = $1", "p.user_id = $2"];
+    const values = [sectionId, req.user_id];
+
+    if (is_completed !== undefined) {
+      values.push(is_completed === "true");
+      conditions.push(`t.is_completed = $${values.length}`);
+    }
+    if (priority !== undefined) {
+      values.push(Number(priority));
+      conditions.push(`t.priority = $${values.length}`);
+    }
+
     const result = await pool.query(
       `SELECT t.*,
        (
@@ -109,12 +147,10 @@ export async function getTasks(req, res) {
        FROM personal_project_tasks t
        JOIN personal_project_sections s ON s.id = t.section_id
        JOIN personal_projects p ON p.id = s.project_id
-       WHERE s.id = $1 AND p.user_id = $2
-       ORDER BY t.is_completed ASC,
-                t.due_at ASC NULLS LAST,
-                t.priority ASC,
-                t.id`,
-      [sectionId, req.user_id],
+       WHERE ${conditions.join(" AND ")}
+       ORDER BY t.${allowedSort} ${sortOrder.toUpperCase()} NULLS LAST,
+                t.id ASC`,
+      values,
     );
 
     return res.status(200).json(result.rows);
@@ -237,7 +273,7 @@ export async function searchTasks(req, res) {
        WHERE p.user_id = $1
          AND t.title ILIKE $2
        ORDER BY t.created_at DESC`,
-      [req.user_id, `%${q.trim()}%`]
+      [req.user_id, `%${q.trim()}%`],
     );
     return res.status(200).json(result.rows);
   } catch (error) {
