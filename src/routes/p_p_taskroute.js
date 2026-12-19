@@ -8,6 +8,7 @@ import {
   searchTasks,
   getOverdueTasks,
   getTaskStats,
+  getUpcomingTasks,
 } from "../controllers/p_p_tasks.js";
 const router = express.Router();
 router.use(requireAuth);
@@ -17,6 +18,7 @@ router.get("/personal/sections/:sectionId/tasks", getTasks);
 router.get("/personal/tasks/search", requireAuth, searchTasks);
 router.get("/personal/tasks/overdue", requireAuth, getOverdueTasks);
 router.get("/personal/tasks/stats", getTaskStats);
+router.get("/personal/tasks/upcoming", getUpcomingTasks);
 router.patch("/personal/tasks/:id", updateTask);
 router.delete("/personal/tasks/:id", deleteTask);
 
