@@ -207,17 +207,49 @@ export async function getTasks(req, res) {
 export async function updateTask(req, res) {
   try {
     const { id } = req.params;
-    const { is_completed } = req.body;
-
+    const { is_completed, due_at, remind_at } = req.body;
     if (!isValidId(id)) {
       return res.status(400).json({ error: "Invalid task ID" });
     }
+    const updates = [];
+    const values = [];
+    if (is_completed !== undefined) {
+      if (typeof is_completed !== "boolean") {
+        return res.status(400).json({
+          error: "Invalid completion status",
+        });
+      }
+      values.push(is_completed);
+      updates.push(`is_completed = $${values.length}`);
+    }
+    if (due_at !== undefined) {
+      const due = parseFutureDate(due_at, "due_at");
+      if (!due.ok) {
+        return res.status(400).json({ error: due.error });
+      }
+      values.push(due.value);
+      updates.push(`due_at = $${values.length}`);
+    }
+    if (remind_at !== undefined) {
+      const remind = parseFutureDate(remind_at, "remind_at");
+      if (!remind.ok) {
+        return res.status(400).json({ error: remind.error });
+      }
+      values.push(remind.value);
+      updates.push(`remind_at = $${values.length}`);
+    }
+    if (updates.length === 0) {
+      return res.status(400).json({
+        error: "At least one field is required",
+      });
+    }
     const ownership = await pool.query(
-      `SELECT t.id
+      `SELECT t.id,t.due_at,t.remind_at
        FROM personal_project_tasks t
        JOIN personal_project_sections s ON s.id = t.section_id
        JOIN personal_projects p ON p.id = s.project_id
-       WHERE t.id = $1 AND p.user_id = $2`,
+       WHERE t.id = $1 
+       AND p.user_id = $2`,
       [id, req.user_id],
     );
     if (ownership.rowCount === 0) {
@@ -225,22 +257,47 @@ export async function updateTask(req, res) {
         error: "Task not found",
       });
     }
-    if (typeof is_completed !== "boolean") {
+    const existingTask = ownership.rows[0];
+
+    const finalDueAt =
+      due_at !== undefined
+        ? parseFutureDate(due_at, "due_at")
+        : { ok: true, value: existingTask.due_at };
+
+    const finalRemindAt =
+      remind_at !== undefined
+        ? parseFutureDate(remind_at, "remind_at")
+        : { ok: true, value: existingTask.remind_at };
+
+    if (!finalDueAt.ok) {
+      return res.status(400).json({ error: finalDueAt.error });
+    }
+
+    if (!finalRemindAt.ok) {
+      return res.status(400).json({ error: finalRemindAt.error });
+    }
+
+    if (
+      finalDueAt.value &&
+      finalRemindAt.value &&
+      new Date(finalRemindAt.value) >= new Date(finalDueAt.value)
+    ) {
       return res.status(400).json({
-        error: "Invalid completion status",
+        error: "Reminder time must be before due date",
       });
     }
+    values.push(id, req.user_id);
+    updates.push("updated_at = NOW()");
     const result = await pool.query(
       `UPDATE personal_project_tasks t
-       SET is_completed = $1,
-           updated_at = NOW()
+       SET ${updates.join(", ")}
        FROM personal_project_sections s
        JOIN personal_projects p ON p.id = s.project_id
-       WHERE t.id = $2
+       WHERE t.id = $${values.length - 1}
          AND t.section_id = s.id
-         AND p.user_id = $3
+         AND p.user_id = $${values.length}
        RETURNING t.*`,
-      [is_completed, id, req.user_id],
+      values,
     );
 
     if (result.rowCount === 0) {
