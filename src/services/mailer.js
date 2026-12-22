@@ -45,10 +45,10 @@ const button = (link, label) =>
   border-radius:6px;">${label}</a></p>`;
 
 const taskline = (t) =>
-  `p${t.priority} | ${t.task_type} | ${t.title} | due ${t.due_at ? formatTime(t.due_at) : "no deadline"}`;
+  `p${t.priority} | ${t.title} | due ${t.due_at ? formatTime(t.due_at) : "no deadline"}`;
 
 const taskItem = (t) =>
-  `<li><b>${escapeHtml(t.title)}</b> (P${t.priority}, ${escapeHtml(t.task_type)}), due ${
+  `<li><b>${escapeHtml(t.title)}</b> (P${t.priority}), due ${
     t.due_at ? escapeHtml(formatTime(t.due_at)) : "no deadline"
   }</li>`;
 const plural = (n, one, many) => (n == 1 ? one : many);
@@ -92,7 +92,7 @@ export async function sentremaideremail(to, username, tasks) {
   const lines = tasks.map(taskline);
   return deliver({
     to,
-    subject: `Remainder :{tasks.length} ${plural(tasks.length, "task", "tasks")} to finish`,
+    subject: `Remainder :${tasks.length} ${plural(tasks.length, "task", "tasks")} to finish`,
     text: `Hi ${username},A reminder for you pending ${plural(tasks.length, "task", "tasks")}:${lines.join("\n")}`,
     html: `<p> Hi ${escapeHtml(username)},</p>
         <p> A Remainder for pending task ${plural(tasks.length, "task", "tasks")}</p>,
@@ -105,7 +105,7 @@ export async function sentOverDuemail(to, username, tasks) {
   const lines = tasks.map(taskline);
   return deliver({
     to,
-    subject: `Remainder :{tasks.length} ${plural(tasks.length, "task", "tasks")} to finish`,
+    subject: `Remainder :${tasks.length} ${plural(tasks.length, "task", "tasks")} to finish`,
     text: `Hi ${username},A reminder for you pending ${plural(tasks.length, "task", "tasks")}:${lines.join("\n")}`,
     html: `<p> Hi ${escapeHtml(username)},</p>
         <p> A Remainder for pending task ${plural(tasks.length, "task", "tasks")}</p>,

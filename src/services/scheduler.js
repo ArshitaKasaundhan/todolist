@@ -1,4 +1,3 @@
-import MimeNode from "nodemailer/lib/mime-node";
 import { sentremaideremail } from "./mailer.js";
 
 const Interval_ms = (Number(process.env.TASK_CHECK_SECONDS) || 60) * 1000;

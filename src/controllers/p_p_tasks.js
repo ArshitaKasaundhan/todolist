@@ -1,4 +1,8 @@
 import pool from "../config/db.js";
+import {
+  scheduleTaskReminder,
+  removeTaskReminder,
+} from "../services/reminderJobs.js";
 const isValidId = (id) => /^[1-9]\d*$/.test(id) && Number(id) <= 2147483647;
 function parseFutureDate(value, name) {
   if (value === null || value === undefined) {
@@ -83,6 +87,7 @@ export async function createTask(req, res) {
         error: "Section not found or you do not have access to this project",
       });
     }
+    await scheduleTaskReminder(result.rows[0]);
     return res.status(201).json(result.rows[0]);
   } catch (error) {
     console.error(error);
@@ -305,7 +310,7 @@ export async function updateTask(req, res) {
         error: "Task not found",
       });
     }
-
+    await scheduleTaskReminder(result.rows[0]);
     return res.status(200).json(result.rows[0]);
   } catch (error) {
     console.error(error);
@@ -341,7 +346,7 @@ export async function deleteTask(req, res) {
         error: "Task not found",
       });
     }
-
+    await removeTaskReminder(id);
     return res.status(200).json({
       message: "Task deleted successfully",
     });

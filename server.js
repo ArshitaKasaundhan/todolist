@@ -35,6 +35,7 @@ async function startServer() {
   try {
     await initDb();
     await connectRedis();
+    await import("./workers/reminderWorker.js");
     app.listen(port, () => {
       console.log(`Server is running on port ${port}`);
     });

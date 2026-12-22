@@ -299,7 +299,7 @@ export async function processWebhook(eventId, event) {
         ? new Date(event.created_at * 1000)
         : new Date();
 
-      await client.query(
+      const result = await client.query(
         `UPDATE subscriptions
          SET
            status = CASE
@@ -345,7 +345,12 @@ export async function processWebhook(eventId, event) {
           eventTime,
         ],
       );
+      if (result.rowCount === 0) {
+        await client.query("ROLLBACK");
+        return "subscription_not_found";
+      }
     }
+
     await client.query("COMMIT");
     return "processed";
   } catch (error) {
@@ -355,7 +360,6 @@ export async function processWebhook(eventId, event) {
     client.release();
   }
 }
-
 export async function reconcileSubscriptions() {
   if (PAYMENTMODE !== "razorpay") {
     return;
