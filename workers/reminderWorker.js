@@ -13,7 +13,8 @@ JOIN personal_projects p ON p.id = s.project_id
 WHERE t.id = $1
   AND t.is_completed = FALSE
   AND t.remind_at IS NOT NULL
-  AND t.remind_at <= NOW()`[taskId],
+  AND t.remind_at <= NOW()`,
+      [taskId],
     );
     if (result.rowCount === 0) {
       return;
@@ -23,6 +24,7 @@ WHERE t.id = $1
   },
   {
     connection: redisConnection,
+    concurrency: 3,
   },
 );
 reminderWorker.on("completed", (job) => {
@@ -30,7 +32,12 @@ reminderWorker.on("completed", (job) => {
 });
 
 reminderWorker.on("failed", (job, error) => {
-  console.error(`Reminder job failed: ${job?.id}`, error);
+  console.error(
+    `[${new Date().toISOString()}]`,
+    `Attempt: ${job?.attemptsMade}`,
+    `Job: ${job?.id}`,
+    error.message,
+  );
 });
 
 export default reminderWorker;

@@ -8,7 +8,6 @@ import p_p_projects from "./src/routes/p_p_projectroutes.js";
 import p_p_sections from "./src/routes/p_p_sectionroutes.js";
 import p_p_taskroute from "./src/routes/p_p_taskroute.js";
 import p_p_subtasks from "./src/routes/p_p_subtasksroutes.js";
-
 import { requireAuth } from "./src/middleware/auth.js";
 import subscriptionRoutes from "./src/routes/subscriptionRoutes.js";
 import { razorpayWebhook } from "./src/controllers/subscriptionControllers.js";
@@ -30,13 +29,17 @@ app.use("/api", p_p_sections);
 app.use("/api", p_p_taskroute);
 app.use("/api", p_p_subtasks);
 const port = process.env.PORT || 3000;
-
+let server;
+let reminderWorker;
+let reminderQueueEvents;
 async function startServer() {
   try {
     await initDb();
     await connectRedis();
-    await import("./workers/reminderWorker.js");
-    app.listen(port, () => {
+    const workerModule = await import("./workers/reminderWorker.js");
+    reminderWorker = workerModule.default;
+    const queueEventsModule = await import("./queues/reminderQueueEvent.js");
+    server = app.listen(port, () => {
       console.log(`Server is running on port ${port}`);
     });
   } catch (error) {
@@ -46,3 +49,36 @@ async function startServer() {
 }
 
 startServer();
+async function shutdown(signal) {
+  console.log(`${signal} recived.Shutting down.....`);
+
+  reminderQueueEvents = queueEventsModule.default;
+  if (server) {
+    server.close(async () => {
+      console.log("HTTP server closed");
+      if (reminderWorker) {
+        try {
+          await reminderWorker.close();
+          console.log("BullMQ worker closed");
+        } catch (error) {
+          console.error("REMAINDER WORKER", error);
+        }
+      }
+      if (reminderQueueEvents) {
+        await reminderQueueEvents.close();
+        console.log("BullMQ QueueEvents closed");
+      }
+      try {
+        await pool.end();
+        console.log("Database pool closed");
+      } catch (error) {
+        console.error("DATABASE ERROR", error);
+      }
+
+      process.exit(0);
+    });
+  }
+}
+
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
