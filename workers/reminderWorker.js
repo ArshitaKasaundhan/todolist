@@ -25,6 +25,7 @@ WHERE t.id = $1
   {
     connection: redisConnection,
     concurrency: 3,
+    maxStalledCount: 1,
   },
 );
 reminderWorker.on("completed", (job) => {

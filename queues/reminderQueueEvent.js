@@ -6,7 +6,7 @@ const reminderQueueEvents = new QueueEvents("task-reminders", {
 reminderQueueEvents.on("completed", ({ jobId }) => {
   console.log(`[QUEUE EVENT] Job completed: ${jobId}`);
 });
-reminderQueueEvents.on("completed", ({ jobId, failedReason }) => {
+reminderQueueEvents.on("failed", ({ jobId, failedReason }) => {
   console.log(`[QUEUE EVENT] Job failed: ${jobId}`);
   console.log(`Reason: ${failedReason}`);
 });

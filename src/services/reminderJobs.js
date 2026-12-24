@@ -1,6 +1,7 @@
 import reminderQueue from "../../queues/reminderQueue.js";
 export async function scheduleTaskReminder(task) {
   const jobId = `task-reminder-${task.id}`;
+
   const existingJob = await reminderQueue.getJob(jobId);
   if (existingJob) {
     await existingJob.remove();
@@ -21,6 +22,10 @@ export async function scheduleTaskReminder(task) {
         delay: 5000,
       },
       removeOnComplete: true,
+      removeOnFail: {
+        age: 24 * 3600,
+        count: 5000,
+      },
     },
   );
 }
