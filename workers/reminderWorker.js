@@ -6,7 +6,7 @@ const reminderWorker = new Worker(
   async (job) => {
     const { taskId } = job.data;
     const result = await pool.query(
-      ` SELECT t.id, t.title, t.remind_at
+      ` SELECT t.id, t.title, t.remind_at,p.user_id
 FROM personal_project_tasks t
 JOIN personal_project_sections s ON s.id = t.section_id
 JOIN personal_projects p ON p.id = s.project_id
@@ -20,7 +20,29 @@ WHERE t.id = $1
       return;
     }
     const task = result.rows[0];
-    console.log(`[REMINDER DUE] Task: ${task.title} | ID: ${task.id}`);
+    const notifications = await pool.query(
+      `INSERT into notifications
+      (user_id,task_id,title,message,remind_at)
+     VALUES ($1, $2, $3, $4, $5)
+   ON CONFLICT (task_id, remind_at)
+   WHERE task_id IS NOT NULL AND remind_at IS NOT NULL
+   DO NOTHING
+   RETURNING id`,
+      [
+        task.user_id,
+        task.id,
+        "Task Reminder",
+        `Your task ${task.title} is due`,
+        task.remind_at,
+      ],
+    );
+    if (notification.rowCount > 0) {
+      console.log(
+        `[NOTIFICATION CREATED] ${task.title} | User: ${task.user_id}`,
+      );
+    } else {
+      console.log(`[DUPLICATE PREVENTED] Task: ${task.id}`);
+    }
   },
   {
     connection: redisConnection,

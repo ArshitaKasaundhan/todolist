@@ -136,6 +136,39 @@ ALTER TABLE subscription_payments
 ADD COLUMN IF NOT EXISTS error_code TEXT,
 ADD COLUMN IF NOT EXISTS error_description TEXT
 `);
-}
+  await pool.query(`
+  CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id INTEGER NOT NULL
+    REFERENCES users(id) ON DELETE CASCADE,
+    task_id INTEGER
+    REFERENCES personal_project_tasks(id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    is_read BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    read_at TIMESTAMPTZ
+  )
+`);
+  await pool.query(`
+  ALTER TABLE notifications
+  ADD COLUMN IF NOT EXISTS remind_at TIMESTAMPTZ
+`);
+  await pool.query(`
+  CREATE INDEX IF NOT EXISTS idx_notifications_user_created
+  ON notifications(user_id, created_at DESC)
+`);
 
+  await pool.query(`
+  CREATE INDEX IF NOT EXISTS idx_notifications_unread
+  ON notifications(user_id, created_at DESC)
+  WHERE is_read = FALSE
+`);
+  await pool.query(`
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_task_remind
+  ON notifications(task_id, remind_at)
+  WHERE task_id IS NOT NULL
+    AND remind_at IS NOT NULL
+`);
+}
 export default pool;
