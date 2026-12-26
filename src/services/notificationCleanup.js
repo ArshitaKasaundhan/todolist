@@ -1,7 +1,7 @@
 import pool from "../config/db.js";
 export async function cleanupOldNotifications() {
   const result = await pool.query(`
-    // DELETE FROM notifications
+     DELETE FROM notifications
     WHERE created_at < NOW() - INTERVAL '15 days'
   `);
 

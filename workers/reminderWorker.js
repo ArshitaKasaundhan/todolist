@@ -5,8 +5,11 @@ const reminderWorker = new Worker(
   "task-reminders",
   async (job) => {
     const { taskId } = job.data;
-    const result = await pool.query(
-      ` SELECT t.id, t.title, t.remind_at,p.user_id
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await pool.query(
+        ` SELECT t.id, t.title, t.remind_at,p.user_id
 FROM personal_project_tasks t
 JOIN personal_project_sections s ON s.id = t.section_id
 JOIN personal_projects p ON p.id = s.project_id
@@ -14,34 +17,43 @@ WHERE t.id = $1
   AND t.is_completed = FALSE
   AND t.remind_at IS NOT NULL
   AND t.remind_at <= NOW()`,
-      [taskId],
-    );
-    if (result.rowCount === 0) {
-      return;
-    }
-    const task = result.rows[0];
-    const notifications = await pool.query(
-      `INSERT into notifications
+        [taskId],
+      );
+      if (result.rowCount === 0) {
+        await client.query("COMMIT");
+        return;
+      }
+
+      const task = result.rows[0];
+      const notifications = await pool.query(
+        `INSERT into notifications
       (user_id,task_id,title,message,remind_at)
      VALUES ($1, $2, $3, $4, $5)
    ON CONFLICT (task_id, remind_at)
    WHERE task_id IS NOT NULL AND remind_at IS NOT NULL
    DO NOTHING
    RETURNING id`,
-      [
-        task.user_id,
-        task.id,
-        "Task Reminder",
-        `Your task ${task.title} is due`,
-        task.remind_at,
-      ],
-    );
-    if (notification.rowCount > 0) {
-      console.log(
-        `[NOTIFICATION CREATED] ${task.title} | User: ${task.user_id}`,
+        [
+          task.user_id,
+          task.id,
+          "Task Reminder",
+          `Your task ${task.title} is due`,
+          task.remind_at,
+        ],
       );
-    } else {
-      console.log(`[DUPLICATE PREVENTED] Task: ${task.id}`);
+      if (notifications.rowCount > 0) {
+        console.log(
+          `[NOTIFICATION CREATED] ${task.title} | User: ${task.user_id}`,
+        );
+      } else {
+        console.log(`[DUPLICATE PREVENTED] Task: ${task.id}`);
+      }
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
     }
   },
   {

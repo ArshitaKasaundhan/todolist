@@ -210,44 +210,51 @@ export async function getTasks(req, res) {
 }
 
 export async function updateTask(req, res) {
+  const { id } = req.params;
+  const { is_completed, due_at, remind_at } = req.body;
+  if (!isValidId(id)) {
+    return res.status(400).json({ error: "Invalid task ID" });
+  }
+
+  if (is_completed !== undefined) {
+    if (typeof is_completed !== "boolean") {
+      return res.status(400).json({
+        error: "Invalid completion status",
+      });
+    }
+  }
+  if (due_at !== undefined) {
+    const due = parseFutureDate(due_at, "due_at");
+    if (!due.ok) {
+      return res.status(400).json({ error: due.error });
+    }
+  }
+  if (remind_at !== undefined) {
+    const remind = parseFutureDate(remind_at, "remind_at");
+    if (!remind.ok) {
+      return res.status(400).json({ error: remind.error });
+    }
+  }
+  const updates = [];
+  const values = [];
+  let client;
+  let transactionStarted = false;
   try {
-    const { id } = req.params;
-    const { is_completed, due_at, remind_at } = req.body;
-    if (!isValidId(id)) {
-      return res.status(400).json({ error: "Invalid task ID" });
-    }
-    const updates = [];
-    const values = [];
-    if (is_completed !== undefined) {
-      if (typeof is_completed !== "boolean") {
-        return res.status(400).json({
-          error: "Invalid completion status",
-        });
-      }
-      values.push(is_completed);
-      updates.push(`is_completed = $${values.length}`);
-    }
-    if (due_at !== undefined) {
-      const due = parseFutureDate(due_at, "due_at");
-      if (!due.ok) {
-        return res.status(400).json({ error: due.error });
-      }
-      values.push(due.value);
-      updates.push(`due_at = $${values.length}`);
-    }
-    if (remind_at !== undefined) {
-      const remind = parseFutureDate(remind_at, "remind_at");
-      if (!remind.ok) {
-        return res.status(400).json({ error: remind.error });
-      }
-      values.push(remind.value);
-      updates.push(`remind_at = $${values.length}`);
-    }
-    if (updates.length === 0) {
+    if (
+      is_completed === undefined &&
+      due_at === undefined &&
+      remind_at === undefined
+    ) {
       return res.status(400).json({
         error: "At least one field is required",
       });
     }
+
+    client = await pool.connect();
+
+    await client.query("BEGIN");
+    transactionStarted = true;
+
     const ownership = await pool.query(
       `SELECT t.id,t.due_at,t.remind_at
        FROM personal_project_tasks t
@@ -258,12 +265,17 @@ export async function updateTask(req, res) {
       [id, req.user_id],
     );
     if (ownership.rowCount === 0) {
+      await client.query("ROLLBACK");
+      transactionStarted = false;
       return res.status(404).json({
         error: "Task not found",
       });
     }
     const existingTask = ownership.rows[0];
+    // TEMPORARY: Race-condition testing
+    console.log(`[RACE TEST] Controller locked task ${id}`);
 
+    await new Promise((resolve) => setTimeout(resolve, 5000));
     const finalDueAt =
       due_at !== undefined
         ? parseFutureDate(due_at, "due_at")
@@ -287,10 +299,27 @@ export async function updateTask(req, res) {
       finalRemindAt.value &&
       new Date(finalRemindAt.value) >= new Date(finalDueAt.value)
     ) {
+      await client.query("ROLLBACK");
+      transactionStarted = false;
       return res.status(400).json({
         error: "Reminder time must be before due date",
       });
     }
+    if (is_completed !== undefined) {
+      values.push(is_completed);
+      updates.push(`is_completed = $${values.length}`);
+    }
+
+    if (due_at !== undefined) {
+      values.push(finalDueAt.value);
+      updates.push(`due_at = $${values.length}`);
+    }
+
+    if (remind_at !== undefined) {
+      values.push(finalRemindAt.value);
+      updates.push(`remind_at = $${values.length}`);
+    }
+
     values.push(id, req.user_id);
     updates.push("updated_at = NOW()");
     const result = await pool.query(
@@ -310,6 +339,8 @@ export async function updateTask(req, res) {
         error: "Task not found",
       });
     }
+    await client.query("COMMIT");
+    transactionStarted = false;
     await scheduleTaskReminder(result.rows[0]);
     return res.status(200).json(result.rows[0]);
   } catch (error) {
