@@ -94,7 +94,35 @@ export async function initDb() {
   CREATE INDEX IF NOT EXISTS idx_personal_subtasks_task
   ON personal_project_subtasks(task_id)
 `);
+  await pool.query(`
+    ALTER TABLE personal_project_tasks
+    ADD COLUMN IF NOT EXISTS recurrence_type TEXT,
+    ADD COLUMN IF NOT EXISTS recurrence_interval INTEGER NOT NULL DEFAULT 1,
+    ADD COLUMN IF NOT EXISTS recurrence_mode TEXT
+    CHECK (
+      recurrence_mode IS NULL
+      OR recurrence_mode IN ('scheduled', 'completion')
+    ),
+    ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ
+  `);
 
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS task_completion_history (
+      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      task_id INTEGER REFERENCES personal_project_tasks(id)
+        ON DELETE SET NULL,
+      task_title TEXT NOT NULL,
+      previous_due_at TIMESTAMPTZ,
+      completed_at TIMESTAMPTZ NOT NULL,
+      next_due_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_task_history_task
+    ON task_completion_history(task_id, completed_at DESC)
+  `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS subscriptions (
       user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

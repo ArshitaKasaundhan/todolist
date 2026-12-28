@@ -3,6 +3,7 @@ import {
   scheduleTaskReminder,
   removeTaskReminder,
 } from "../services/reminderJobs.js";
+import { calculateNextDueDate } from "../utils/recurrence.js";
 const isValidId = (id) => /^[1-9]\d*$/.test(id) && Number(id) <= 2147483647;
 function parseFutureDate(value, name) {
   if (value === null || value === undefined) {
@@ -29,6 +30,9 @@ export async function createTask(req, res) {
       priority = 4,
       due_at = null,
       remind_at = null,
+      recurrence_type,
+      recurrence_interval = 1,
+      recurrence_mode = "completion",
     } = req.body;
     if (!isValidId(sectionId)) {
       return res.status(400).json({ error: "Invalid section ID" });
@@ -62,14 +66,39 @@ export async function createTask(req, res) {
         error: "Reminder time must be before due date",
       });
     }
+    if (
+      recurrence_type !== undefined &&
+      !["daily", "weekly", "monthly"].includes(recurrence_type)
+    ) {
+      return res.status(400).json({
+        error: "Invalid recurrence type",
+      });
+    }
 
+    if (!Number.isInteger(recurrence_interval) || recurrence_interval < 1) {
+      return res.status(400).json({
+        error: "Invalid recurrence interval",
+      });
+    }
+
+    if (!["scheduled", "completion"].includes(recurrence_mode)) {
+      return res.status(400).json({
+        error: "Invalid recurrence mode",
+      });
+    }
+
+    if (recurrence_type && !due_at) {
+      return res.status(400).json({
+        error: "Due date is required for recurring tasks",
+      });
+    }
     const result = await pool.query(
       `INSERT INTO personal_project_tasks
-       (section_id,title,description,priority, due_at, remind_at)
-       SELECT s.id, $2, $3, $4, $5, $6
+       (section_id,title,description,priority, due_at, remind_at,recurrence_type,recurrence_interval,recurrence_mode)
+       SELECT s.id, $2, $3, $4, $5, $6,$7,$8,$9
        FROM personal_project_sections s
        JOIN personal_projects p ON p.id = s.project_id
-       WHERE s.id = $1 AND p.user_id = $7
+       WHERE s.id = $1 AND p.user_id = $10
        RETURNING *`,
       [
         sectionId,
@@ -78,6 +107,9 @@ export async function createTask(req, res) {
         priority,
         due.value,
         remind.value,
+        recurrence_type || null,
+        recurrence_interval,
+        recurrence_type ? recurrence_mode : null,
         req.user_id,
       ],
     );
@@ -255,13 +287,15 @@ export async function updateTask(req, res) {
     await client.query("BEGIN");
     transactionStarted = true;
 
-    const ownership = await pool.query(
-      `SELECT t.id,t.due_at,t.remind_at
+    const ownership = await client.query(
+      `SELECT t.id,t.title,t.due_at,t.remind_at,t.is_completed,t.recurrence_type,
+       t.recurrence_interval,t.recurrence_mode
        FROM personal_project_tasks t
        JOIN personal_project_sections s ON s.id = t.section_id
        JOIN personal_projects p ON p.id = s.project_id
        WHERE t.id = $1 
-       AND p.user_id = $2`,
+       AND p.user_id = $2
+       FOR UPDATE OF t`,
       [id, req.user_id],
     );
     if (ownership.rowCount === 0) {
@@ -272,10 +306,9 @@ export async function updateTask(req, res) {
       });
     }
     const existingTask = ownership.rows[0];
-    // TEMPORARY: Race-condition testing
-    console.log(`[RACE TEST] Controller locked task ${id}`);
+    const isBeingCompleted =
+      is_completed === true && existingTask.is_completed === false;
 
-    await new Promise((resolve) => setTimeout(resolve, 5000));
     const finalDueAt =
       due_at !== undefined
         ? parseFutureDate(due_at, "due_at")
@@ -286,14 +319,7 @@ export async function updateTask(req, res) {
         ? parseFutureDate(remind_at, "remind_at")
         : { ok: true, value: existingTask.remind_at };
 
-    if (!finalDueAt.ok) {
-      return res.status(400).json({ error: finalDueAt.error });
-    }
-
-    if (!finalRemindAt.ok) {
-      return res.status(400).json({ error: finalRemindAt.error });
-    }
-
+    // consolidating validation logic
     if (
       finalDueAt.value &&
       finalRemindAt.value &&
@@ -322,7 +348,7 @@ export async function updateTask(req, res) {
 
     values.push(id, req.user_id);
     updates.push("updated_at = NOW()");
-    const result = await pool.query(
+    const result = await client.query(
       `UPDATE personal_project_tasks t
        SET ${updates.join(", ")}
        FROM personal_project_sections s
@@ -333,23 +359,44 @@ export async function updateTask(req, res) {
        RETURNING t.*`,
       values,
     );
-
+    await client.query(
+      `INSERT INTO task_completion_history
+    (task_id, task_title, previous_due_at, completed_at_due_at)
+   VALUES ($1, $2, $3, NOW())`,
+      [id, existingTask.title, existingTask.due_at, nextDueAt],
+    );
     if (result.rowCount === 0) {
       return res.status(404).json({
         error: "Task not found",
       });
     }
+    await client.query("ROLLBACK");
+    transactionStarted = false;
+
     await client.query("COMMIT");
     transactionStarted = false;
     await scheduleTaskReminder(result.rows[0]);
     return res.status(200).json(result.rows[0]);
   } catch (error) {
+    if (transactionStarted && client) {
+      try {
+        await client.query("ROLLBACK");
+        transactionStarted = false;
+      } catch (rollbackError) {
+        console.error("Rollback failed:", rollbackError);
+      }
+    }
     console.error(error);
     return res.status(500).json({
       error: "Internal server error",
     });
+  } finally {
+    if (client) {
+      client.release();
+    }
   }
 }
+
 export async function deleteTask(req, res) {
   try {
     const { id } = req.params;
