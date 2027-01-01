@@ -13,7 +13,6 @@ import subscriptionRoutes from "./src/routes/subscriptionRoutes.js";
 import { razorpayWebhook } from "./src/controllers/subscriptionControllers.js";
 import notificationRoutes from "./src/routes/notificationRoutes.js";
 import notificationCleanupQueue from "./queues/notificationQueues.js";
-import { cleanupOldNotifications } from "./src/services/notificationCleanup.js";
 const app = express();
 app.use(cookieParser());
 app.post(
@@ -32,25 +31,6 @@ app.use("/api", p_p_sections);
 app.use("/api", p_p_taskroute);
 app.use("/api", p_p_subtasks);
 app.use("/api/notifications", notificationRoutes);
-if (process.env.NODE_ENV !== "production") {
-  app.post("/__test/notifications/cleanup", requireAuth, async (req, res) => {
-    try {
-      const deletedCount = await cleanupOldNotifications();
-
-      return res.status(200).json({
-        success: true,
-        message: "Notification cleanup completed",
-        deleted_count: deletedCount,
-      });
-    } catch (error) {
-      console.error("Cleanup test error:", error);
-      return res.status(500).json({
-        success: false,
-        message: "Cleanup failed",
-      });
-    }
-  });
-}
 const port = process.env.PORT || 3000;
 let server;
 let reminderWorker;

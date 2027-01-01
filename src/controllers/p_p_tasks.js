@@ -308,7 +308,16 @@ export async function updateTask(req, res) {
     const existingTask = ownership.rows[0];
     const isBeingCompleted =
       is_completed === true && existingTask.is_completed === false;
-
+    let nextDueAt = null;
+    if (isBeingCompleted && existingTask.recurrence_type) {
+      nextDueAt = calculateNextDueDate({
+        currentDueAt: existingTask.due_at,
+        completedAt: new Date(),
+        recurrenceType: existingTask.recurrence_type,
+        recurrenceInterval: existingTask.recurrence_interval,
+        recurrenceMode: existingTask.recurrence_mode || "completion",
+      });
+    }
     const finalDueAt =
       due_at !== undefined
         ? parseFutureDate(due_at, "due_at")
@@ -331,12 +340,23 @@ export async function updateTask(req, res) {
         error: "Reminder time must be before due date",
       });
     }
-    if (is_completed !== undefined) {
+    if (isBeingCompleted && nextDueAt) {
+      values.push(false);
+      updates.push(`is_completed = $${values.length}`);
+      values.push(nextDueAt);
+      updates.push(`due_at = $${values.length}`);
+      updates.push("completed_at = NOW()");
+    } else if (is_completed !== undefined) {
       values.push(is_completed);
       updates.push(`is_completed = $${values.length}`);
+      if (is_completed === true) {
+        updates.push("completed_at = NOW()");
+      } else {
+        updates.push("completed_at = NULL");
+      }
     }
 
-    if (due_at !== undefined) {
+    if (due_at !== undefined && !(isBeingCompleted && nextDueAt)) {
       values.push(finalDueAt.value);
       updates.push(`due_at = $${values.length}`);
     }
@@ -359,19 +379,19 @@ export async function updateTask(req, res) {
        RETURNING t.*`,
       values,
     );
-    await client.query(
-      `INSERT INTO task_completion_history
-    (task_id, task_title, previous_due_at, completed_at_due_at)
-   VALUES ($1, $2, $3, NOW())`,
-      [id, existingTask.title, existingTask.due_at, nextDueAt],
-    );
     if (result.rowCount === 0) {
       return res.status(404).json({
         error: "Task not found",
       });
     }
-    await client.query("ROLLBACK");
-    transactionStarted = false;
+    if (isBeingCompleted) {
+      await client.query(
+        `INSERT INTO task_completion_history
+    (task_id, task_title, previous_due_at, completed_at,next_due_at)
+    VALUES ($1, $2, $3, NOW(),$4)`,
+        [id, existingTask.title, existingTask.due_at, nextDueAt],
+      );
+    }
 
     await client.query("COMMIT");
     transactionStarted = false;
